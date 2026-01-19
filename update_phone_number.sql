@@ -1,0 +1,213 @@
+-- Extensions needed for text search and UUIDs
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "unaccent";
+CREATE EXTENSION IF NOT EXISTS "pg_trgm";
+
+-- Sequences
+CREATE SEQUENCE IF NOT EXISTS sale_folio_seq START 1;
+
+-- Core catalog
+CREATE TABLE IF NOT EXISTS products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sku text UNIQUE NOT NULL,
+  name text NOT NULL,
+  category text,
+  base_unit text DEFAULT 'pieza',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS product_presentations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  presentation_name text NOT NULL,
+  price_sale numeric(12,2) NOT NULL DEFAULT 0,
+  conversion_factor integer NOT NULL DEFAULT 1,
+  barcode text UNIQUE,
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_product_presentations_product_id ON product_presentations(product_id);
+
+CREATE TABLE IF NOT EXISTS product_aliases (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid REFERENCES products(id) ON DELETE CASCADE,
+  presentation_id uuid REFERENCES product_presentations(id) ON DELETE CASCADE,
+  alias_text text NOT NULL,
+  priority integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS price_tiers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+
+  min_qty_base NUMERIC(12,4) NOT NULL,
+  price_sale NUMERIC(12,2) NOT NULL,
+
+  priority INT DEFAULT 1,
+  is_active BOOLEAN DEFAULT TRUE,
+
+  created_at TIMESTAMP DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_tiers_product_qty ON price_tiers(product_id, min_qty_base DESC);
+
+-- Stores, Customers, and Sales
+CREATE TABLE IF NOT EXISTS stores (
+  id uuid PRIMARY KEY,
+  name text NOT NULL,
+  address text,
+  phone text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Payments and sales
+CREATE TABLE IF NOT EXISTS payment_methods (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code text UNIQUE NOT NULL,
+  name text NOT NULL,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sales (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id uuid NOT NULL,
+  customer_id uuid,
+  total numeric(12,2) NOT NULL,
+  payment_method text NOT NULL,
+  status text NOT NULL DEFAULT 'PAID',
+  folio text NOT NULL DEFAULT (
+    'F' || to_char(now(), 'YYYYMMDD') || '-' || lpad(nextval('sale_folio_seq')::text, 5, '0')
+  ),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sales_folio ON sales(folio);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id uuid NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  amount numeric(12,2) NOT NULL,
+  payment_method_id uuid NOT NULL REFERENCES payment_methods(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sale_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id uuid NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  product_presentation_id uuid NOT NULL REFERENCES product_presentations(id),
+  qty numeric(12,3) NOT NULL,
+  unit_price numeric(12,2) NOT NULL,
+  conversion_factor_snapshot integer NOT NULL,
+  description_snapshot text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
+
+-- Inventory
+CREATE TABLE IF NOT EXISTS inventory_movements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id uuid NOT NULL,
+  product_id uuid NOT NULL REFERENCES products(id),
+  movement_type text NOT NULL,
+  qty_base numeric(12,3) NOT NULL,
+  reference_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS stock (
+  store_id uuid NOT NULL,
+  product_id uuid NOT NULL REFERENCES products(id),
+  qty_base numeric(12,3) NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (store_id, product_id)
+);
+
+-- Async events/outbox
+CREATE TABLE IF NOT EXISTS outbox_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_type text NOT NULL,
+  aggregate_type text NOT NULL,
+  aggregate_id uuid NOT NULL,
+  payload jsonb NOT NULL,
+  processed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_processed_at ON outbox_events(processed_at);
+
+-- Search catalog used by /school-lists/analyze
+CREATE TABLE IF NOT EXISTS search_catalog (
+  id bigserial PRIMARY KEY,
+  presentation_id uuid NOT NULL REFERENCES product_presentations(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  searchable_text text NOT NULL,
+  popularity_score numeric(10,2) NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_search_catalog_trgm ON search_catalog USING gin (searchable_text gin_trgm_ops);
+
+-- Minimal seed data
+INSERT INTO stores (id, name, address, phone)
+VALUES ('00000000-0000-0000-0000-000000000001', 'Papelería Yair', 'Prof. Narno Arcos Taquillo 30, Las Cuevitas, 39049 Chilpancingo, Guerrero.', '74-7207-5641')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO payment_methods (code, name)
+VALUES ('CASH', 'Efectivo')
+ON CONFLICT (code) DO NOTHING;
+
+-- Parked Sales (temporary, local-only cart state)
+CREATE TABLE IF NOT EXISTS parked_sales (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id UUID NOT NULL, -- REFERENCES stores(id) should be added when stores table is definite
+  label VARCHAR(100), -- "Sra. copias", "Lista Juanita", etc.
+  cart_snapshot JSONB NOT NULL,
+  created_at TIMESTAMP DEFAULT now(),
+  updated_at TIMESTAMP DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_parked_sales_store ON parked_sales(store_id, created_at DESC);
+
+-- Customers
+CREATE TABLE IF NOT EXISTS customers (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    phone VARCHAR(20) UNIQUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    total_purchases NUMERIC(10, 2) DEFAULT 0.00
+);
+
+-- Fixes the schema for inventory_movements and stock tables.
+-- WARNING: This script will delete all existing data in these tables.
+
+-- 1. Recreate 'inventory_movements' table with correct schema
+DROP TABLE IF EXISTS inventory_movements;
+
+CREATE TABLE inventory_movements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id uuid NOT NULL,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  movement_type text NOT NULL,
+  qty_base numeric(12,3) NOT NULL,
+  reference_id uuid, -- This should reference sales(id)
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_product_id ON inventory_movements(product_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_reference_id ON inventory_movements(reference_id);
+
+-- 2. Recreate 'stock' table with correct schema
+DROP TABLE IF EXISTS stock;
+
+CREATE TABLE stock (
+  store_id uuid NOT NULL,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  qty_base numeric(12,3) NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (store_id, product_id)
+);
+
+
+INSERT INTO payment_methods (code, name)
+VALUES ('CARD', 'Tarjeta'), ('CREDIT', 'Crédito')
+ON CONFLICT (code) DO NOTHING;

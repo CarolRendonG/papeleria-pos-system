@@ -28,7 +28,7 @@ const PrintPreview: React.FC<PrintPreviewProps> = ({ sale, format }) => {
 
         <table className="w-full">
           <thead>
-            <tr className="text-left">
+            <tr className="text-left bg-gray-400 text-gray-800">
               <th className="pb-1">DESCRIPCIÓN</th>
               <th className="pb-1 text-right">CANT</th>
               <th className="pb-1 text-right">TOTAL</th>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ICONS } from '../constants';
+import { ICONS } from '../constants.tsx';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -18,7 +18,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
           <div className="bg-indigo-600 p-2 rounded-lg">
             <ICONS.Cart />
           </div>
-          <span className="hidden md:block font-bold text-xl tracking-tight">PapelControl</span>
+          <span className="hidden md:block font-bold text-xl tracking-tight">Papelería Yair</span>
         </div>
 
         <nav className="flex-1 mt-6 px-2 space-y-1">
@@ -30,9 +30,15 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
           />
           <NavItem 
             icon={<ICONS.Cart />} 
-            label="Terminal POS" 
+            label="Punto de Venta" 
             active={activeTab === 'pos'} 
             onClick={() => setActiveTab('pos')} 
+          />
+          <NavItem 
+            icon={<ICONS.History />} 
+            label="Historial de Ventas" 
+            active={activeTab === 'salesHistory'} 
+            onClick={() => setActiveTab('salesHistory')} 
           />
           <NavItem 
             icon={<ICONS.List />} 
@@ -45,6 +51,24 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
             label="Inventario" 
             active={activeTab === 'inventory'} 
             onClick={() => setActiveTab('inventory')} 
+          />
+          <NavItem 
+            icon={<ICONS.Purchases />} 
+            label="Compras" 
+            active={activeTab === 'purchases'} 
+            onClick={() => setActiveTab('purchases')} 
+          />
+          <NavItem 
+            icon={<ICONS.Customers />} 
+            label="Clientes" 
+            active={activeTab === 'customers'} 
+            onClick={() => setActiveTab('customers')} 
+          />
+          <NavItem 
+            icon={<ICONS.Receivables />} 
+            label="Cuentas por Cobrar" 
+            active={activeTab === 'accountsReceivable'} 
+            onClick={() => setActiveTab('accountsReceivable')} 
           />
           <NavItem 
             icon={<ICONS.AI />} 
@@ -75,7 +99,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
       {/* Main Content */}
       <main className="flex-1 flex flex-col overflow-hidden relative">
         <header className="h-16 bg-white border-b flex items-center justify-between px-8 shrink-0">
-          <h1 className="text-xl font-semibold capitalize text-gray-700">{activeTab.replace('pos', 'POS Terminal')}</h1>
+          <h1 className="text-xl font-semibold capitalize text-gray-700">{activeTab === 'pos' ? 'Punto de Venta' : activeTab}</h1>
           <div className="flex items-center gap-4">
             <span className="text-sm text-gray-500 hidden sm:block">Sucursal Matriz - Terminal 01</span>
             <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold">

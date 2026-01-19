@@ -5,6 +5,10 @@ import Inventory from './components/Inventory';
 import Dashboard from './components/Dashboard';
 import AIAssistant from './components/AIAssistant';
 import SchoolListImport from './components/SchoolListImport';
+import Customers from './components/Customers';
+import AccountsReceivable from './components/AccountsReceivable';
+import SalesHistory from './components/SalesHistory';
+import Purchases from './components/Purchases';
 import { SyncQueueItem } from './types';
 
 const App: React.FC = () => {
@@ -50,10 +54,18 @@ const App: React.FC = () => {
           type: 'sale',
           payload: sale
         })} />;
+      case 'salesHistory':
+        return <SalesHistory />;
       case 'inventory':
         return <Inventory />;
+      case 'purchases':
+        return <Purchases />;
       case 'listas':
         return <SchoolListImport />;
+      case 'customers':
+        return <Customers />;
+      case 'accountsReceivable':
+        return <AccountsReceivable />;
       case 'ai':
         return <AIAssistant />;
       default:

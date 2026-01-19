@@ -9,8 +9,16 @@ if (!rootElement) {
 }
 
 const root = ReactDOM.createRoot(rootElement);
-root.render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+
+try {
+  root.render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+} catch (error) {
+  console.error("Error rendering React app:", error);
+  const errorDiv = document.createElement('div');
+  errorDiv.innerHTML = `<h1>Error de la aplicación</h1><p>Se ha producido un error al renderizar la aplicación. Compruebe la consola para más detalles.</p><pre>${error.stack}</pre>`;
+  document.body.appendChild(errorDiv);
+}

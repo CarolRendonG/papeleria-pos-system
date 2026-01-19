@@ -1,5 +1,5 @@
 {
-  "name": "Copy of PapelControl POS",
+  "name": "Papelería Yair POS",
   "description": "A high-performance stationery POS system with multi-unit inventory control and local-first architecture.",
   "requestFramePermissions": [
     "camera"

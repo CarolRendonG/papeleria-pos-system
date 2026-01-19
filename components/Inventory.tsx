@@ -1,76 +1,99 @@
+import React, { useState, useEffect } from 'react';
+import { apiService } from '../services/apiService';
+import { ICONS } from '../constants';
+import InventoryDetail from './InventoryDetail';
 
-import React from 'react';
-import { MOCK_PRODUCTS } from '../constants';
+interface InventoryProduct {
+    id: string;
+    name: string;
+    stock_actual: number;
+    stock_min: number;
+    category: string;
+    status: 'OK' | 'Bajo stock' | 'Sin stock';
+}
 
 const Inventory: React.FC = () => {
-  return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center bg-white p-6 rounded-2xl shadow-sm border">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-800">Control de Existencias</h2>
-          <p className="text-gray-500">Gestión de unidades base y presentaciones comerciales</p>
-        </div>
-        <button className="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 transition-all">
-          + Nuevo Producto
-        </button>
-      </div>
+    const [products, setProducts] = useState<InventoryProduct[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [searchTerm, setSearchTerm] = useState('');
+    const [selectedProduct, setSelectedProduct] = useState<InventoryProduct | null>(null);
 
-      <div className="bg-white rounded-2xl shadow-sm border overflow-hidden">
-        <table className="w-full text-left">
-          <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold tracking-wider">
-            <tr>
-              <th className="px-6 py-4">Producto</th>
-              <th className="px-6 py-4">Unidad Base</th>
-              <th className="px-6 py-4">Existencia Actual</th>
-              <th className="px-6 py-4">Presentaciones / Factores</th>
-              <th className="px-6 py-4">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {MOCK_PRODUCTS.map(prod => (
-              <tr key={prod.id} className="hover:bg-gray-50/50 transition-colors">
-                <td className="px-6 py-4">
-                  <p className="font-bold text-gray-800">{prod.name}</p>
-                  <p className="text-xs text-gray-500">{prod.sku}</p>
-                </td>
-                <td className="px-6 py-4 text-sm font-medium">{prod.baseUnit}</td>
-                <td className="px-6 py-4">
-                  <div className="flex items-center gap-2">
-                    <span className={`px-2 py-1 rounded-full text-xs font-bold ${
-                      prod.stockInBaseUnits <= prod.minStock 
-                        ? 'bg-red-100 text-red-700' 
-                        : 'bg-green-100 text-green-700'
-                    }`}>
-                      {prod.stockInBaseUnits} {prod.baseUnit}s
-                    </span>
-                    {prod.stockInBaseUnits <= prod.minStock && (
-                      <span className="text-[10px] text-red-500 font-bold uppercase">Stock Bajo</span>
-                    )}
-                  </div>
-                </td>
-                <td className="px-6 py-4">
-                  <div className="flex flex-wrap gap-2">
-                    {prod.presentations.map(pres => (
-                      <div key={pres.id} className="text-[10px] bg-slate-100 border border-slate-200 px-2 py-1 rounded-lg">
-                        <span className="font-bold">{pres.name}</span>
-                        <span className="text-slate-500 ml-1">(x{pres.factor})</span>
-                      </div>
-                    ))}
-                  </div>
-                </td>
-                <td className="px-6 py-4">
-                  <div className="flex gap-2">
-                    <button className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-lg">Editar</button>
-                    <button className="p-2 text-slate-600 hover:bg-slate-50 rounded-lg">Historial</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
+    useEffect(() => {
+        const fetchInventory = async () => {
+            try {
+                setLoading(true);
+                const data = await apiService.getInventory();
+                setProducts(data);
+            } catch (error) {
+                console.error(error);
+                alert('Error al cargar el inventario.');
+            } finally {
+                setLoading(false);
+            }
+        };
+        fetchInventory();
+    }, []);
+
+    const filteredProducts = products.filter(p =>
+        p.name.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+
+    if (loading) {
+        return <div>Cargando inventario...</div>;
+    }
+    
+    if (selectedProduct) {
+        return <InventoryDetail productId={selectedProduct.id} onBack={() => setSelectedProduct(null)} />;
+    }
+
+    return (
+        <div className="p-6 bg-gray-50 min-h-full">
+            <h1 className="text-2xl font-bold mb-4">Inventario General</h1>
+
+            <div className="bg-white p-4 rounded-lg shadow mb-6">
+                <input
+                    type="text"
+                    placeholder="Buscar producto por nombre..."
+                    className="w-full p-2 border rounded-md"
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                />
+            </div>
+
+            <div className="bg-white shadow-lg rounded-lg overflow-x-auto">
+                <table className="w-full">
+                    <thead className="bg-gray-100">
+                        <tr>
+                            <th className="p-3 text-left">Producto</th>
+                            <th className="p-3 text-left">Categoría</th>
+                            <th className="p-3 text-right">Stock Actual (U. Base)</th>
+                            <th className="p-3 text-right">Stock Mínimo</th>
+                            <th className="p-3 text-center">Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {filteredProducts.map(product => (
+                            <tr key={product.id} onClick={() => setSelectedProduct(product)} className="border-b hover:bg-indigo-50 cursor-pointer">
+                                <td className="p-3 font-semibold">{product.name}</td>
+                                <td className="p-3 text-gray-600">{product.category || 'N/A'}</td>
+                                <td className="p-3 text-right font-mono">{product.stock_actual}</td>
+                                <td className="p-3 text-right font-mono">{product.stock_min}</td>
+                                <td className="p-3 text-center">
+                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
+                                        product.status === 'OK' ? 'bg-green-100 text-green-800' :
+                                        product.status === 'Bajo stock' ? 'bg-yellow-100 text-yellow-800' :
+                                        'bg-red-100 text-red-800'
+                                    }`}>
+                                        {product.status}
+                                    </span>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
 };
 
 export default Inventory;
