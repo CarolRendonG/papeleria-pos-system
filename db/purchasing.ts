@@ -1,6 +1,6 @@
 // db/purchasing.ts
 import { query } from './db.ts';
-import { DEFAULT_STORE_UUID } from '../constants.ts';
+import { DEFAULT_STORE_UUID } from '../config.ts';
 
 // --- Supplier Management ---
 

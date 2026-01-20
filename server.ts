@@ -18,7 +18,7 @@ app.use(express.json() as any);
  * CONFIGURACIÓN DE SUCURSAL
  * El UUID se obtiene del entorno para permitir flexibilidad en despliegues.
  */
-import { DEFAULT_STORE_UUID } from './constants.ts';
+import { DEFAULT_STORE_UUID } from './config.ts';
 
 /**
  * 1. Catálogo: Búsqueda por Código de Barras

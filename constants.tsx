@@ -1,6 +1,9 @@
 import React from 'react';
 import { Product } from './types';
 
+// Store configuration
+export const DEFAULT_STORE_UUID = process.env.DEFAULT_STORE_UUID || '00000000-0000-0000-0000-000000000001';
+
 export const MOCK_PRODUCTS: Product[] = [
   {
     id: '1',
