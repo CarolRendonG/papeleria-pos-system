@@ -27,6 +27,17 @@ export const apiService = {
     return res.json();
   },
 
+  // Calcular precios con Price Tiers (para mostrar en tiempo real)
+  async calculateCartPrices(items: any[]): Promise<{ items: any[], total: number }> {
+    const res = await fetch(`${API_BASE_URL}/cart/calculate-prices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    });
+    if (!res.ok) throw new Error('Error calculating prices');
+    return res.json();
+  },
+
   // Checkout final (flujo completo de stock)
   async checkout(saleData: { items: any[], payment_method: string, total: number, customer_id?: string }) {
     const res = await fetch(`${API_BASE_URL}/sales/checkout`, {
@@ -294,5 +305,185 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/products/search?q=${encodeURIComponent(query)}`);
     if (!res.ok) throw new Error('Could not search products');
     return res.json();
+  },
+
+  // --- Product Management ---
+
+  async getPresentationTypes(): Promise<{ id: string; name: string; default_factor: number }[]> {
+    const res = await fetch(`${API_BASE_URL}/presentation-types`);
+    if (!res.ok) throw new Error('Could not fetch presentation types');
+    return res.json();
+  },
+
+  async createPresentationType(data: { name: string; default_factor?: number }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/presentation-types`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not create presentation type');
+    }
+    return res.json();
+  },
+
+  async getProductCategories(): Promise<{ id: string; name: string }[]> {
+    const res = await fetch(`${API_BASE_URL}/product-categories`);
+    if (!res.ok) throw new Error('Could not fetch product categories');
+    return res.json();
+  },
+
+  async createProductCategory(name: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/product-categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not create product category');
+    }
+    return res.json();
+  },
+
+  async createProduct(productData: {
+    name: string;
+    sku?: string;
+    base_unit?: string;
+    stock_min?: number;
+    initial_stock?: number;
+    category_id?: string;
+    presentations: {
+      name: string;
+      price: number;
+      factor: number;
+      barcode?: string;
+    }[];
+    price_tiers?: {
+      min_qty_base: number;
+      price_sale: number;
+    }[];
+  }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(productData),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not create product');
+    }
+    return res.json();
+  },
+
+  // --- Product Editing ---
+
+  async updateProduct(productId: string, data: { name?: string; stock_min?: number; base_unit?: string; category_id?: string }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/products/${productId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not update product');
+    }
+    return res.json();
+  },
+
+  async updateProductStock(productId: string, new_stock: number, reason?: string): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/products/${productId}/stock`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_stock, reason }),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not update stock');
+    }
+    return res.json();
+  },
+
+  // --- Price Tiers ---
+
+  async getPriceTiers(productId: string): Promise<any[]> {
+    const res = await fetch(`${API_BASE_URL}/products/${productId}/price-tiers`);
+    if (!res.ok) throw new Error('Could not fetch price tiers');
+    return res.json();
+  },
+
+  async createPriceTier(productId: string, data: { min_qty_base: number; price_sale: number; priority?: number; is_active?: boolean }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/products/${productId}/price-tiers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not create price tier');
+    }
+    return res.json();
+  },
+
+  async updatePriceTier(tierId: string, data: { min_qty_base?: number; price_sale?: number; priority?: number; is_active?: boolean }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/price-tiers/${tierId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not update price tier');
+    }
+    return res.json();
+  },
+
+  async deletePriceTier(tierId: string): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/price-tiers/${tierId}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok && res.status !== 204) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not delete price tier');
+    }
+  },
+
+  // --- Presentations ---
+
+  async updatePresentation(presentationId: string, data: { presentation_name?: string; price_sale?: number; conversion_factor?: number; barcode?: string }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/presentations/${presentationId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not update presentation');
+    }
+    return res.json();
+  },
+
+  async createPresentation(productId: string, data: { presentation_name: string; price_sale?: number; conversion_factor?: number; barcode?: string }): Promise<any> {
+    const res = await fetch(`${API_BASE_URL}/products/${productId}/presentations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not create presentation');
+    }
+    return res.json();
+  },
+
+  async deletePresentation(presentationId: string): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/presentations/${presentationId}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok && res.status !== 204) {
+      const errorData = await res.json();
+      throw new Error(errorData.error || 'Could not delete presentation');
+    }
   }
 };

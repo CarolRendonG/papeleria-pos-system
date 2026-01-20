@@ -170,3 +170,64 @@ CREATE TABLE IF NOT EXISTS parked_sales (
 );
 
 CREATE INDEX IF NOT EXISTS idx_parked_sales_store ON parked_sales(store_id, created_at DESC);
+
+-- Presentation Types (Pieza, Paquete, Caja, etc.)
+CREATE TABLE IF NOT EXISTS presentation_types (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL UNIQUE,
+  default_factor INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Seed default presentation types
+INSERT INTO presentation_types (name, default_factor) VALUES
+  ('Pieza', 1),
+  ('Paquete', 10),
+  ('Caja', 12)
+ON CONFLICT (name) DO NOTHING;
+
+-- =============================================
+-- PURCHASING MODULE
+-- =============================================
+
+-- Suppliers (Proveedores)
+CREATE TABLE IF NOT EXISTS suppliers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  contact_person TEXT,
+  phone TEXT,
+  observations TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Purchases (Compras - cabecera)
+CREATE TABLE IF NOT EXISTS purchases (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  supplier_id UUID REFERENCES suppliers(id),
+  store_id UUID NOT NULL,
+  purchase_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  external_ref TEXT,
+  comments TEXT,
+  status TEXT NOT NULL DEFAULT 'DRAFT', -- DRAFT, POSTED
+  posted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_purchases_supplier ON purchases(supplier_id);
+CREATE INDEX IF NOT EXISTS idx_purchases_status ON purchases(status);
+
+-- Purchase Lines (Líneas de compra)
+CREATE TABLE IF NOT EXISTS purchase_lines (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  purchase_id UUID NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+  product_presentation_id UUID NOT NULL REFERENCES product_presentations(id),
+  quantity NUMERIC(12,3) NOT NULL,
+  cost_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+  conversion_factor_snapshot INTEGER NOT NULL DEFAULT 1,
+  presentation_name_snapshot TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_purchase_lines_purchase ON purchase_lines(purchase_id);

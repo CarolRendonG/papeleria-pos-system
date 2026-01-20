@@ -9,6 +9,8 @@ interface AutocompleteProps<T> {
   onSelect: (item: T) => void;
   getSuggestionValue: (suggestion: T) => string;
   initialValue?: string;
+  onAddNew?: (inputValue: string) => void; // Optional callback for adding new items
+  addNewLabel?: string; // Label for "Add new" option, e.g., "Agregar proveedor"
 }
 
 export const Autocomplete = <T extends {}>({
@@ -17,7 +19,9 @@ export const Autocomplete = <T extends {}>({
   renderSuggestion,
   onSelect,
   getSuggestionValue,
-  initialValue = ''
+  initialValue = '',
+  onAddNew,
+  addNewLabel = 'Agregar nuevo'
 }: AutocompleteProps<T>) => {
   const [inputValue, setInputValue] = useState(initialValue);
   const [suggestions, setSuggestions] = useState<T[]>([]);
@@ -75,7 +79,21 @@ export const Autocomplete = <T extends {}>({
         <div className="absolute z-10 w-full mt-1 bg-white rounded-md shadow-lg max-h-60 overflow-auto">
           {isLoading && <div className="p-2 text-gray-500">Buscando...</div>}
           {!isLoading && suggestions.length === 0 && debouncedQuery.length > 1 && (
-            <div className="p-2 text-gray-500">No hay resultados</div>
+            <div className="p-2">
+              <span className="text-gray-500">No hay resultados</span>
+              {onAddNew && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddNew(inputValue);
+                    setShowSuggestions(false);
+                  }}
+                  className="ml-2 text-indigo-600 hover:text-indigo-800 font-medium"
+                >
+                  + {addNewLabel}
+                </button>
+              )}
+            </div>
           )}
           <ul className="divide-y divide-gray-100">
             {suggestions.map((item, index) => (

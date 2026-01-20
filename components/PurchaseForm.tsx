@@ -28,6 +28,12 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
     const [isSaving, setIsSaving] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+
+    // State for adding new supplier inline
+    const [showNewSupplierForm, setShowNewSupplierForm] = useState(false);
+    const [newSupplierName, setNewSupplierName] = useState('');
+    const [newSupplierPhone, setNewSupplierPhone] = useState('');
+    const [isCreatingSupplier, setIsCreatingSupplier] = useState(false);
     
     useEffect(() => {
         if (purchaseId) {
@@ -68,6 +74,30 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
 
     const handleAddLine = () => {
         setLines([...lines, { quantity: 1, cost_price: 0, presentation_name_snapshot: '' }]);
+    };
+
+    const handleAddNewSupplier = (inputValue: string) => {
+        setNewSupplierName(inputValue);
+        setShowNewSupplierForm(true);
+    };
+
+    const handleCreateSupplier = async () => {
+        if (!newSupplierName.trim()) return;
+        setIsCreatingSupplier(true);
+        try {
+            const newSupplier = await apiService.createSupplier({
+                name: newSupplierName.trim(),
+                phone: newSupplierPhone.trim() || undefined,
+            } as any);
+            setSupplier(newSupplier);
+            setShowNewSupplierForm(false);
+            setNewSupplierName('');
+            setNewSupplierPhone('');
+        } catch (err: any) {
+            alert('Error creando proveedor: ' + err.message);
+        } finally {
+            setIsCreatingSupplier(false);
+        }
     };
 
     const handleSave = async (post: boolean = false) => {
@@ -119,14 +149,58 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                 <div>
                     <label className="block text-sm font-medium text-gray-700">Proveedor</label>
-                    <Autocomplete<Supplier>
-                        placeholder="Buscar proveedor..."
-                        fetchSuggestions={apiService.searchSuppliers}
-                        renderSuggestion={(s) => <span>{s.name}</span>}
-                        getSuggestionValue={(s) => s.name}
-                        onSelect={setSupplier}
-                        initialValue={supplier?.name}
-                    />
+                    {!showNewSupplierForm ? (
+                        <Autocomplete<Supplier>
+                            placeholder="Buscar proveedor..."
+                            fetchSuggestions={apiService.searchSuppliers}
+                            renderSuggestion={(s) => <span>{s.name}</span>}
+                            getSuggestionValue={(s) => s.name}
+                            onSelect={setSupplier}
+                            initialValue={supplier?.name}
+                            onAddNew={handleAddNewSupplier}
+                            addNewLabel="Agregar proveedor"
+                        />
+                    ) : (
+                        <div className="mt-1 p-3 border border-indigo-300 rounded-md bg-indigo-50">
+                            <p className="text-sm font-medium text-indigo-700 mb-2">Nuevo Proveedor</p>
+                            <input
+                                type="text"
+                                value={newSupplierName}
+                                onChange={(e) => setNewSupplierName(e.target.value)}
+                                placeholder="Nombre del proveedor"
+                                className="w-full mb-2 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                                autoFocus
+                            />
+                            <input
+                                type="text"
+                                value={newSupplierPhone}
+                                onChange={(e) => setNewSupplierPhone(e.target.value)}
+                                placeholder="Teléfono (opcional)"
+                                className="w-full mb-2 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                            />
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={handleCreateSupplier}
+                                    disabled={isCreatingSupplier || !newSupplierName.trim()}
+                                    className="px-3 py-1 text-sm bg-indigo-600 text-white rounded hover:bg-indigo-700 disabled:bg-gray-300"
+                                >
+                                    {isCreatingSupplier ? 'Guardando...' : 'Guardar'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setShowNewSupplierForm(false);
+                                        setNewSupplierName('');
+                                        setNewSupplierPhone('');
+                                    }}
+                                    className="px-3 py-1 text-sm bg-gray-200 text-gray-700 rounded hover:bg-gray-300"
+                                >
+                                    Cancelar
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
                 <div>
                     <label className="block text-sm font-medium text-gray-700">Fecha de Compra</label>

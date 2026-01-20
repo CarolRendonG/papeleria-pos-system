@@ -13,6 +13,8 @@ interface PosTerminalProps {
 
 const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [calculatedCart, setCalculatedCart] = useState<any[]>([]); // Cart with price tiers applied
+  const [calculatedTotal, setCalculatedTotal] = useState(0);
   const [barcode, setBarcode] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [lastSale, setLastSale] = useState<any | null>(null);
@@ -32,6 +34,29 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const parkLabelInputRef = useRef<HTMLInputElement>(null);
   const customerSearchRef = useRef<HTMLDivElement>(null);
+
+  // Calculate prices with price tiers when cart changes
+  useEffect(() => {
+    if (cart.length === 0) {
+      setCalculatedCart([]);
+      setCalculatedTotal(0);
+      return;
+    }
+
+    const calculatePrices = async () => {
+      try {
+        const result = await apiService.calculateCartPrices(cart);
+        setCalculatedCart(result.items);
+        setCalculatedTotal(result.total);
+      } catch (err) {
+        // Fallback to original prices if calculation fails
+        setCalculatedCart(cart.map(item => ({ ...item, hasTierDiscount: false })));
+        setCalculatedTotal(cart.reduce((sum, item) => sum + item.total, 0));
+      }
+    };
+
+    calculatePrices();
+  }, [cart]);
 
 
   useEffect(() => {
@@ -124,23 +149,21 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
     );
   };
   
-  const cartTotal = cart.reduce((sum, item) => sum + item.total, 0);
-
   const handleCheckout = useCallback(async () => {
     if (cart.length === 0) return;
     setIsProcessing(true);
-    
+
     try {
-      const saleData = { 
-        items: cart, 
-        payment_method: paymentMethod, 
-        total: cartTotal,
+      const saleData = {
+        items: cart,
+        payment_method: paymentMethod,
+        total: calculatedTotal,
         customer_id: selectedCustomer?.id
       };
       const result = await apiService.checkout(saleData);
       if (result.success) {
         onSaleComplete(result.sale);
-        setLastSale({ ...result.sale, items: cart });
+        setLastSale({ ...result.sale, items: calculatedCart });
         setCart([]);
         setSelectedCustomer(null); // Clear customer after sale
       }
@@ -149,12 +172,12 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
     } finally {
       setIsProcessing(false);
     }
-  }, [cart, paymentMethod, cartTotal, selectedCustomer, onSaleComplete]);
+  }, [cart, paymentMethod, calculatedTotal, calculatedCart, selectedCustomer, onSaleComplete]);
 
   const handleParkSale = useCallback(async () => {
     if (cart.length === 0) return;
     try {
-      await apiService.parkSale(parkLabel, { items: cart, total: cartTotal });
+      await apiService.parkSale(parkLabel, { items: cart, total: calculatedTotal });
       setCart([]);
       setParkLabel('');
       setIsParking(false);
@@ -162,7 +185,7 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
     } catch (error: any) {
       alert(`Error al pausar la venta: ${error.message}`);
     }
-  }, [cart, parkLabel, cartTotal]);
+  }, [cart, parkLabel, calculatedTotal]);
   
   const handleSelectCustomer = (customer: Customer) => {
     setSelectedCustomer(customer);
@@ -275,15 +298,25 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
           {cart.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-gray-400"><ICONS.Cart /><p className="mt-2 font-medium">Carrito vacío</p></div>
           ) : (
-            cart.map((item) => (
+            calculatedCart.map((item) => (
               <div key={item.presentationId} className="flex justify-between items-center border-b pb-4">
                 <div>
                   <h3 className="font-bold text-gray-800 leading-tight">{item.productName}</h3>
                   <p className="text-xs text-gray-500">{item.presentationName}</p>
+                  {item.hasTierDiscount && (
+                    <p className="text-xs text-green-600 font-semibold">
+                      Precio por volumen: ${item.pricePerUnit.toFixed(2)} c/u
+                      <span className="line-through text-gray-400 ml-1">${item.originalPrice.toFixed(2)}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-4">
                   <input type="number" value={item.quantity} onChange={(e) => handleQuantityChange(item.presentationId, e.target.value)} className="w-16 text-center border rounded-md py-1" min="1" />
-                  <span className="font-bold text-gray-900 w-20 text-right">${item.total.toFixed(2)}</span>
+                  <div className="w-24 text-right">
+                    <span className={`font-bold ${item.hasTierDiscount ? 'text-green-600' : 'text-gray-900'}`}>
+                      ${item.total.toFixed(2)}
+                    </span>
+                  </div>
                   <button onClick={() => removeFromCart(item.presentationId)} className="text-red-500 hover:text-red-700 p-1 rounded-full hover:bg-red-100">
                     <ICONS.Delete />
                   </button>
@@ -312,7 +345,7 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
               </div>
             </div>
           </div>
-          <div className="flex justify-between items-center mb-4"><span className="text-lg opacity-80">Total</span><span className="text-4xl font-black">${cartTotal.toFixed(2)}</span></div>
+          <div className="flex justify-between items-center mb-4"><span className="text-lg opacity-80">Total</span><span className="text-4xl font-black">${calculatedTotal.toFixed(2)}</span></div>
           <button onClick={handleCheckout} disabled={cart.length === 0 || isProcessing || !!lastSale} className={`w-full py-4 rounded-xl font-bold text-xl transition-all flex items-center justify-center gap-3 ${cart.length > 0 && !isProcessing && !lastSale ? 'bg-green-500 hover:bg-green-600 shadow-lg' : 'bg-slate-700 opacity-50 cursor-not-allowed'}`}>
             {isProcessing ? 'PROCESANDO...' : 'COBRAR (F5)'}
           </button>

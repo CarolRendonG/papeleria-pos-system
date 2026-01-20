@@ -559,6 +559,67 @@ app.get('/api/payment-methods', async (_, res) => {
   }
 });
 
+// POST /api/cart/calculate-prices - Calculate prices with price tiers (for real-time display)
+app.post('/api/cart/calculate-prices', async (req, res) => {
+  const { items } = req.body;
+
+  if (!items || items.length === 0) {
+    return res.json({ items: [], total: 0 });
+  }
+
+  try {
+    // Clone items to avoid mutation
+    const processedItems = items.map((item: any) => ({ ...item }));
+
+    // Group by product to calculate total base quantity per product
+    const groupedByProduct = processedItems.reduce((acc: any, item: any) => {
+      const productId = item.productId;
+      if (!acc[productId]) {
+        acc[productId] = { totalBaseQty: 0, items: [] };
+      }
+      acc[productId].totalBaseQty += item.quantity * item.factor;
+      acc[productId].items.push(item);
+      return acc;
+    }, {});
+
+    // Apply price tiers
+    for (const productId in groupedByProduct) {
+      const { totalBaseQty, items: productItems } = groupedByProduct[productId];
+
+      const ruleResult = await query(
+        `SELECT price_sale FROM price_tiers
+         WHERE product_id = $1 AND min_qty_base <= $2 AND is_active = true
+         ORDER BY min_qty_base DESC LIMIT 1`,
+        [productId, totalBaseQty]
+      );
+
+      if (ruleResult.rows.length > 0) {
+        const pricePerBaseUnit = parseFloat(ruleResult.rows[0].price_sale);
+        productItems.forEach((item: any) => {
+          item.originalPrice = item.pricePerUnit;
+          item.pricePerUnit = pricePerBaseUnit * item.factor;
+          item.total = item.quantity * item.pricePerUnit;
+          item.hasTierDiscount = item.pricePerUnit < item.originalPrice;
+        });
+      } else {
+        // No tier applies, keep original price
+        productItems.forEach((item: any) => {
+          item.originalPrice = item.pricePerUnit;
+          item.total = item.quantity * item.pricePerUnit;
+          item.hasTierDiscount = false;
+        });
+      }
+    }
+
+    const total = processedItems.reduce((sum: number, item: any) => sum + item.total, 0);
+
+    res.json({ items: processedItems, total });
+  } catch (err: any) {
+    console.error("Error calculating prices:", err);
+    res.status(500).json({ error: 'Error al calcular precios', details: err.message });
+  }
+});
+
 app.post('/api/customers', async (req, res) => {
   const { name, phone } = req.body;
   if (!name) {
@@ -827,13 +888,15 @@ app.get('/api/customers/:id/credit-movements', async (req, res) => {
                 `SELECT p.id as product_id, p.name as product_name, pp.id as presentation_id, pp.presentation_name, pp.conversion_factor
                  FROM products p
                  JOIN product_presentations pp ON p.id = pp.product_id
-                 WHERE p.name ILIKE $1 OR pp.presentation_name ILIKE $1 OR pp.barcode = $2
+                 WHERE pp.is_active = true
+                   AND (p.name ILIKE $1 OR pp.presentation_name ILIKE $1 OR pp.barcode = $2)
                  ORDER BY p.name, pp.conversion_factor
                  LIMIT 20`,
                 [`%${q}%`, q]
             );
             res.json(result.rows);
         } catch (err: any) {
+            console.error("Error searching products:", err);
             res.status(500).json({ error: 'Error searching products', details: err.message });
         }
     });
@@ -853,6 +916,21 @@ app.get('/api/suppliers', async (_, res) => {
     } catch (err: any) {
         console.error("Error fetching suppliers:", err);
         res.status(500).json({ error: 'Error al obtener proveedores', details: err.message });
+    }
+});
+
+// Search route MUST be defined before :id route
+app.get('/api/suppliers/search', async (req, res) => {
+    const { q } = req.query;
+    if (!q) return res.json([]);
+    try {
+        const result = await query(
+            "SELECT id, name FROM suppliers WHERE name ILIKE $1 ORDER BY name LIMIT 10",
+            [`%${q}%`]
+        );
+        res.json(result.rows);
+    } catch (err: any) {
+        res.status(500).json({ error: 'Error searching suppliers', details: err.message });
     }
 });
 
@@ -891,21 +969,6 @@ app.put('/api/suppliers/:id', async (req, res) => {
         res.status(500).json({ error: 'Error al actualizar proveedor', details: err.message });
     }
 });
-
-app.get('/api/suppliers/search', async (req, res) => {
-    const { q } = req.query;
-    if (!q) return res.json([]);
-    try {
-        const result = await query(
-            "SELECT id, name FROM suppliers WHERE name ILIKE $1 ORDER BY name LIMIT 10",
-            [`%${q}%`]
-        );
-        res.json(result.rows);
-    } catch (err: any) {
-        res.status(500).json({ error: 'Error searching suppliers', details: err.message });
-    }
-});
-
 
 // --- Purchase Management ---
 
@@ -975,6 +1038,531 @@ app.post('/api/purchases/:id/post', async (req, res) => {
     }
 });
 
+
+// ===================================================================================
+// ========================== PRODUCT MANAGEMENT ENDPOINTS ===========================
+// ===================================================================================
+
+// GET /api/presentation-types - Get all presentation types
+app.get('/api/presentation-types', async (_, res) => {
+    try {
+        const result = await query('SELECT id, name, default_factor FROM presentation_types ORDER BY name');
+        res.json(result.rows);
+    } catch (err: any) {
+        console.error("Error fetching presentation types:", err);
+        res.status(500).json({ error: 'Error al obtener tipos de presentación', details: err.message });
+    }
+});
+
+// POST /api/presentation-types - Create new presentation type
+app.post('/api/presentation-types', async (req, res) => {
+    const { name, default_factor } = req.body;
+
+    if (!name) {
+        return res.status(400).json({ error: 'El nombre es requerido' });
+    }
+
+    try {
+        const result = await query(
+            'INSERT INTO presentation_types (name, default_factor) VALUES ($1, $2) RETURNING *',
+            [name, default_factor || 1]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err: any) {
+        if (err.code === '23505') { // Unique violation
+            return res.status(400).json({ error: 'Ya existe un tipo de presentación con ese nombre' });
+        }
+        console.error("Error creating presentation type:", err);
+        res.status(500).json({ error: 'Error al crear tipo de presentación', details: err.message });
+    }
+});
+
+// POST /api/products - Create new product with presentations and initial stock
+app.post('/api/products', async (req, res) => {
+    const { name, sku, base_unit, stock_min, initial_stock, category_id, presentations, price_tiers } = req.body;
+
+    // Validations
+    if (!name) {
+        return res.status(400).json({ error: 'El nombre del producto es requerido' });
+    }
+    if (!presentations || presentations.length === 0) {
+        return res.status(400).json({ error: 'El producto debe tener al menos una presentación' });
+    }
+
+    try {
+        await query('BEGIN');
+
+        // Generate SKU if not provided
+        const productSku = sku || `SKU-${Date.now()}`;
+
+        // 1. Create the product
+        const productResult = await query(
+            `INSERT INTO products (name, sku, base_unit, stock_min, category_id)
+             VALUES ($1, $2, $3, $4, $5)
+             RETURNING id, name, sku`,
+            [name, productSku, base_unit || 'pieza', stock_min || 0, category_id || null]
+        );
+        const productId = productResult.rows[0].id;
+
+        // 2. Create presentations
+        const createdPresentations = [];
+        for (const pres of presentations) {
+            const presResult = await query(
+                `INSERT INTO product_presentations (product_id, presentation_name, price_sale, conversion_factor, barcode)
+                 VALUES ($1, $2, $3, $4, $5)
+                 RETURNING id, presentation_name, price_sale, conversion_factor, barcode`,
+                [productId, pres.name, pres.price || 0, pres.factor || 1, pres.barcode || null]
+            );
+            createdPresentations.push(presResult.rows[0]);
+        }
+
+        // 3. Set initial stock if provided
+        const stockQty = parseFloat(initial_stock) || 0;
+        if (stockQty > 0) {
+            // Insert into stock table
+            await query(
+                `INSERT INTO stock (store_id, product_id, qty_base)
+                 VALUES ($1, $2, $3)
+                 ON CONFLICT (store_id, product_id)
+                 DO UPDATE SET qty_base = $3, updated_at = now()`,
+                [DEFAULT_STORE_UUID, productId, stockQty]
+            );
+
+            // Register inventory movement
+            await query(
+                `INSERT INTO inventory_movements (store_id, product_id, movement_type, qty_base, reason)
+                 VALUES ($1, $2, 'INITIAL', $3, 'Stock inicial al crear producto')`,
+                [DEFAULT_STORE_UUID, productId, stockQty]
+            );
+        }
+
+        // 4. Add to search catalog for each presentation
+        for (const pres of createdPresentations) {
+            await query(
+                `INSERT INTO search_catalog (presentation_id, product_id, searchable_text)
+                 VALUES ($1, $2, $3)`,
+                [pres.id, productId, `${name} ${pres.presentation_name} ${pres.barcode || ''}`]
+            );
+        }
+
+        // 5. Create price tiers if provided
+        const createdTiers = [];
+        if (price_tiers && price_tiers.length > 0) {
+            for (const tier of price_tiers) {
+                const tierResult = await query(
+                    `INSERT INTO price_tiers (product_id, min_qty_base, price_sale)
+                     VALUES ($1, $2, $3) RETURNING id, min_qty_base, price_sale`,
+                    [productId, tier.min_qty_base, tier.price_sale]
+                );
+                createdTiers.push(tierResult.rows[0]);
+            }
+        }
+
+        await query('COMMIT');
+
+        res.status(201).json({
+            success: true,
+            product: {
+                ...productResult.rows[0],
+                presentations: createdPresentations,
+                initial_stock: stockQty,
+                price_tiers: createdTiers
+            }
+        });
+
+    } catch (err: any) {
+        await query('ROLLBACK');
+        if (err.code === '23505') { // Unique violation
+            if (err.constraint?.includes('sku')) {
+                return res.status(400).json({ error: 'Ya existe un producto con ese SKU' });
+            }
+            if (err.constraint?.includes('barcode')) {
+                return res.status(400).json({ error: 'Ya existe una presentación con ese código de barras' });
+            }
+        }
+        console.error("Error creating product:", err);
+        res.status(500).json({ error: 'Error al crear el producto', details: err.message });
+    }
+});
+
+// GET /api/product-categories - Get product categories
+app.get('/api/product-categories', async (_, res) => {
+    try {
+        const result = await query('SELECT id, name FROM product_categories ORDER BY name');
+        res.json(result.rows);
+    } catch (err: any) {
+        console.error("Error fetching product categories:", err);
+        res.status(500).json({ error: 'Error al obtener categorías', details: err.message });
+    }
+});
+
+// POST /api/product-categories - Create product category
+app.post('/api/product-categories', async (req, res) => {
+    const { name } = req.body;
+
+    if (!name) {
+        return res.status(400).json({ error: 'El nombre es requerido' });
+    }
+
+    try {
+        const result = await query(
+            'INSERT INTO product_categories (name) VALUES ($1) RETURNING *',
+            [name]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err: any) {
+        if (err.code === '23505') {
+            return res.status(400).json({ error: 'Ya existe una categoría con ese nombre' });
+        }
+        console.error("Error creating product category:", err);
+        res.status(500).json({ error: 'Error al crear categoría', details: err.message });
+    }
+});
+
+// ===================================================================================
+// ====================== PRODUCT EDITING & PRICE TIERS ENDPOINTS ====================
+// ===================================================================================
+
+// PUT /api/products/:id - Update product basic info
+app.put('/api/products/:id', async (req, res) => {
+    const { id } = req.params;
+    const { name, stock_min, base_unit, category_id } = req.body;
+
+    // Build dynamic query with only provided fields
+    const updates: string[] = [];
+    const values: any[] = [];
+    let paramIndex = 1;
+
+    if (name !== undefined) {
+        updates.push(`name = $${paramIndex++}`);
+        values.push(name);
+    }
+    if (stock_min !== undefined) {
+        updates.push(`stock_min = $${paramIndex++}`);
+        values.push(stock_min);
+    }
+    if (base_unit !== undefined) {
+        updates.push(`base_unit = $${paramIndex++}`);
+        values.push(base_unit);
+    }
+    if (category_id !== undefined) {
+        updates.push(`category_id = $${paramIndex++}`);
+        values.push(category_id);
+    }
+
+    if (updates.length === 0) {
+        return res.status(400).json({ error: 'No hay campos para actualizar' });
+    }
+
+    values.push(id); // Add id as last parameter
+
+    try {
+        const result = await query(
+            `UPDATE products SET ${updates.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+            values
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Producto no encontrado' });
+        }
+
+        // Update search catalog if name changed
+        if (name !== undefined) {
+            await query(
+                `UPDATE search_catalog SET searchable_text = CONCAT($1::text, ' ',
+                    (SELECT presentation_name FROM product_presentations WHERE id = search_catalog.presentation_id))
+                 WHERE product_id = $2`,
+                [name, id]
+            );
+        }
+
+        res.json(result.rows[0]);
+    } catch (err: any) {
+        console.error("Error updating product:", err);
+        res.status(500).json({ error: 'Error al actualizar producto', details: err.message });
+    }
+});
+
+// PUT /api/products/:id/stock - Adjust stock (sets absolute value)
+app.put('/api/products/:id/stock', async (req, res) => {
+    const { id } = req.params;
+    const { new_stock, reason } = req.body;
+
+    if (new_stock === undefined || new_stock === null) {
+        return res.status(400).json({ error: 'Se requiere el nuevo stock' });
+    }
+
+    try {
+        await query('BEGIN');
+
+        // Get current stock
+        const currentResult = await query(
+            'SELECT COALESCE(qty_base, 0) as current FROM stock WHERE product_id = $1 AND store_id = $2',
+            [id, DEFAULT_STORE_UUID]
+        );
+        const currentStock = currentResult.rows[0]?.current || 0;
+        const difference = parseFloat(new_stock) - parseFloat(currentStock);
+
+        // Update or insert stock
+        await query(
+            `INSERT INTO stock (store_id, product_id, qty_base, updated_at)
+             VALUES ($1, $2, $3, now())
+             ON CONFLICT (store_id, product_id)
+             DO UPDATE SET qty_base = $3, updated_at = now()`,
+            [DEFAULT_STORE_UUID, id, new_stock]
+        );
+
+        // Register movement
+        if (difference !== 0) {
+            await query(
+                `INSERT INTO inventory_movements (store_id, product_id, movement_type, qty_base, reason)
+                 VALUES ($1, $2, 'ADJUSTMENT', $3, $4)`,
+                [DEFAULT_STORE_UUID, id, difference, reason || 'Ajuste manual de inventario']
+            );
+        }
+
+        await query('COMMIT');
+        res.json({ success: true, new_stock: parseFloat(new_stock), difference });
+    } catch (err: any) {
+        await query('ROLLBACK');
+        console.error("Error adjusting stock:", err);
+        res.status(500).json({ error: 'Error al ajustar stock', details: err.message });
+    }
+});
+
+// --- Price Tiers ---
+
+// GET /api/products/:id/price-tiers
+app.get('/api/products/:id/price-tiers', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const result = await query(
+            `SELECT id, min_qty_base, price_sale, priority, is_active
+             FROM price_tiers
+             WHERE product_id = $1
+             ORDER BY min_qty_base ASC`,
+            [id]
+        );
+        res.json(result.rows);
+    } catch (err: any) {
+        console.error("Error fetching price tiers:", err);
+        res.status(500).json({ error: 'Error al obtener niveles de precio', details: err.message });
+    }
+});
+
+// POST /api/products/:id/price-tiers
+app.post('/api/products/:id/price-tiers', async (req, res) => {
+    const { id } = req.params;
+    const { min_qty_base, price_sale, priority, is_active } = req.body;
+
+    if (!min_qty_base || !price_sale) {
+        return res.status(400).json({ error: 'Se requiere cantidad mínima y precio' });
+    }
+
+    try {
+        const result = await query(
+            `INSERT INTO price_tiers (product_id, min_qty_base, price_sale, priority, is_active)
+             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+            [id, min_qty_base, price_sale, priority || 1, is_active !== false]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err: any) {
+        console.error("Error creating price tier:", err);
+        res.status(500).json({ error: 'Error al crear nivel de precio', details: err.message });
+    }
+});
+
+// PUT /api/price-tiers/:id
+app.put('/api/price-tiers/:id', async (req, res) => {
+    const { id } = req.params;
+    const { min_qty_base, price_sale, priority, is_active } = req.body;
+
+    const updates: string[] = [];
+    const values: any[] = [];
+    let paramIndex = 1;
+
+    if (min_qty_base !== undefined) {
+        updates.push(`min_qty_base = $${paramIndex++}`);
+        values.push(min_qty_base);
+    }
+    if (price_sale !== undefined) {
+        updates.push(`price_sale = $${paramIndex++}`);
+        values.push(price_sale);
+    }
+    if (priority !== undefined) {
+        updates.push(`priority = $${paramIndex++}`);
+        values.push(priority);
+    }
+    if (is_active !== undefined) {
+        updates.push(`is_active = $${paramIndex++}`);
+        values.push(is_active);
+    }
+
+    if (updates.length === 0) {
+        return res.status(400).json({ error: 'No hay campos para actualizar' });
+    }
+
+    values.push(id);
+
+    try {
+        const result = await query(
+            `UPDATE price_tiers SET ${updates.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+            values
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Nivel de precio no encontrado' });
+        }
+        res.json(result.rows[0]);
+    } catch (err: any) {
+        console.error("Error updating price tier:", err);
+        res.status(500).json({ error: 'Error al actualizar nivel de precio', details: err.message });
+    }
+});
+
+// DELETE /api/price-tiers/:id
+app.delete('/api/price-tiers/:id', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const result = await query('DELETE FROM price_tiers WHERE id = $1', [id]);
+        if (result.rowCount === 0) {
+            return res.status(404).json({ error: 'Nivel de precio no encontrado' });
+        }
+        res.status(204).send();
+    } catch (err: any) {
+        console.error("Error deleting price tier:", err);
+        res.status(500).json({ error: 'Error al eliminar nivel de precio', details: err.message });
+    }
+});
+
+// --- Presentations ---
+
+// PUT /api/presentations/:id
+app.put('/api/presentations/:id', async (req, res) => {
+    const { id } = req.params;
+    const { presentation_name, price_sale, conversion_factor, barcode } = req.body;
+
+    const updates: string[] = [];
+    const values: any[] = [];
+    let paramIndex = 1;
+
+    if (presentation_name !== undefined) {
+        updates.push(`presentation_name = $${paramIndex++}`);
+        values.push(presentation_name);
+    }
+    if (price_sale !== undefined) {
+        updates.push(`price_sale = $${paramIndex++}`);
+        values.push(price_sale);
+    }
+    if (conversion_factor !== undefined) {
+        updates.push(`conversion_factor = $${paramIndex++}`);
+        values.push(conversion_factor);
+    }
+    if (barcode !== undefined) {
+        updates.push(`barcode = $${paramIndex++}`);
+        values.push(barcode);
+    }
+
+    if (updates.length === 0) {
+        return res.status(400).json({ error: 'No hay campos para actualizar' });
+    }
+
+    values.push(id);
+
+    try {
+        const result = await query(
+            `UPDATE product_presentations SET ${updates.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+            values
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Presentación no encontrada' });
+        }
+
+        // Update search catalog
+        const pres = result.rows[0];
+        await query(
+            `UPDATE search_catalog SET searchable_text = CONCAT(
+                (SELECT name FROM products WHERE id = $1), ' ', $2::text, ' ', COALESCE($3::text, ''))
+             WHERE presentation_id = $4`,
+            [pres.product_id, pres.presentation_name, pres.barcode, id]
+        );
+
+        res.json(result.rows[0]);
+    } catch (err: any) {
+        if (err.code === '23505') {
+            return res.status(400).json({ error: 'Ya existe una presentación con ese código de barras' });
+        }
+        console.error("Error updating presentation:", err);
+        res.status(500).json({ error: 'Error al actualizar presentación', details: err.message });
+    }
+});
+
+// POST /api/products/:id/presentations
+app.post('/api/products/:id/presentations', async (req, res) => {
+    const { id } = req.params;
+    const { presentation_name, price_sale, conversion_factor, barcode } = req.body;
+
+    if (!presentation_name) {
+        return res.status(400).json({ error: 'Se requiere nombre de presentación' });
+    }
+
+    try {
+        await query('BEGIN');
+
+        const result = await query(
+            `INSERT INTO product_presentations (product_id, presentation_name, price_sale, conversion_factor, barcode)
+             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+            [id, presentation_name, price_sale || 0, conversion_factor || 1, barcode || null]
+        );
+
+        const pres = result.rows[0];
+
+        // Add to search catalog
+        const productName = await query('SELECT name FROM products WHERE id = $1', [id]);
+        await query(
+            `INSERT INTO search_catalog (presentation_id, product_id, searchable_text)
+             VALUES ($1, $2, $3)`,
+            [pres.id, id, `${productName.rows[0]?.name || ''} ${pres.presentation_name} ${pres.barcode || ''}`]
+        );
+
+        await query('COMMIT');
+        res.status(201).json(pres);
+    } catch (err: any) {
+        await query('ROLLBACK');
+        if (err.code === '23505') {
+            return res.status(400).json({ error: 'Ya existe una presentación con ese código de barras' });
+        }
+        console.error("Error creating presentation:", err);
+        res.status(500).json({ error: 'Error al crear presentación', details: err.message });
+    }
+});
+
+// DELETE /api/presentations/:id
+app.delete('/api/presentations/:id', async (req, res) => {
+    const { id } = req.params;
+    try {
+        await query('BEGIN');
+
+        // Delete from search catalog first
+        await query('DELETE FROM search_catalog WHERE presentation_id = $1', [id]);
+
+        // Delete presentation
+        const result = await query('DELETE FROM product_presentations WHERE id = $1', [id]);
+
+        if (result.rowCount === 0) {
+            await query('ROLLBACK');
+            return res.status(404).json({ error: 'Presentación no encontrada' });
+        }
+
+        await query('COMMIT');
+        res.status(204).send();
+    } catch (err: any) {
+        await query('ROLLBACK');
+        console.error("Error deleting presentation:", err);
+        res.status(500).json({ error: 'Error al eliminar presentación', details: err.message });
+    }
+});
 
 app.listen(PORT, () => {
   console.log(`Papelería Yair POS Server Running on: http://localhost:${PORT}`);

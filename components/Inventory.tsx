@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { apiService } from '../services/apiService';
 import { ICONS } from '../constants';
 import InventoryDetail from './InventoryDetail';
+import AddProductModal from './AddProductModal';
 
 interface InventoryProduct {
     id: string;
@@ -17,20 +18,22 @@ const Inventory: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedProduct, setSelectedProduct] = useState<InventoryProduct | null>(null);
+    const [showAddModal, setShowAddModal] = useState(false);
+
+    const fetchInventory = async () => {
+        try {
+            setLoading(true);
+            const data = await apiService.getInventory();
+            setProducts(data);
+        } catch (error) {
+            console.error(error);
+            alert('Error al cargar el inventario.');
+        } finally {
+            setLoading(false);
+        }
+    };
 
     useEffect(() => {
-        const fetchInventory = async () => {
-            try {
-                setLoading(true);
-                const data = await apiService.getInventory();
-                setProducts(data);
-            } catch (error) {
-                console.error(error);
-                alert('Error al cargar el inventario.');
-            } finally {
-                setLoading(false);
-            }
-        };
         fetchInventory();
     }, []);
 
@@ -48,7 +51,18 @@ const Inventory: React.FC = () => {
 
     return (
         <div className="p-6 bg-gray-50 min-h-full">
-            <h1 className="text-2xl font-bold mb-4">Inventario General</h1>
+            <div className="flex justify-between items-center mb-4">
+                <h1 className="text-2xl font-bold">Inventario General</h1>
+                <button
+                    onClick={() => setShowAddModal(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors shadow-lg"
+                >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                    Agregar Producto
+                </button>
+            </div>
 
             <div className="bg-white p-4 rounded-lg shadow mb-6">
                 <input
@@ -92,6 +106,15 @@ const Inventory: React.FC = () => {
                     </tbody>
                 </table>
             </div>
+
+            <AddProductModal
+                isOpen={showAddModal}
+                onClose={() => setShowAddModal(false)}
+                onProductCreated={() => {
+                    fetchInventory();
+                    setShowAddModal(false);
+                }}
+            />
         </div>
     );
 };
