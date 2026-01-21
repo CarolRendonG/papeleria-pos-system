@@ -15,6 +15,7 @@ interface Presentation {
     id: string;
     presentation_name: string;
     price_sale: number;
+    cost_price: number;
     conversion_factor: number;
     barcode: string;
 }
@@ -388,15 +389,27 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
                                             <ICONS.Delete />
                                         </button>
                                     </div>
-                                    <div className="grid grid-cols-3 gap-2 text-sm">
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
                                         <div>
-                                            <label className="text-xs text-gray-500">Precio</label>
+                                            <label className="text-xs text-gray-500">Precio Venta</label>
                                             <input
                                                 type="number"
                                                 defaultValue={p.price_sale}
                                                 onBlur={e => {
                                                     const val = parseFloat(e.target.value);
                                                     if (val !== p.price_sale) handleUpdatePresentation(p, 'price_sale', val);
+                                                }}
+                                                className="w-full p-1 border rounded text-sm"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-xs text-gray-500">Costo Proveedor</label>
+                                            <input
+                                                type="number"
+                                                defaultValue={p.cost_price || 0}
+                                                onBlur={e => {
+                                                    const val = parseFloat(e.target.value);
+                                                    if (val !== (p.cost_price || 0)) handleUpdatePresentation(p, 'cost_price', val);
                                                 }}
                                                 className="w-full p-1 border rounded text-sm"
                                             />

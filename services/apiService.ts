@@ -357,6 +357,7 @@ export const apiService = {
     presentations: {
       name: string;
       price: number;
+      cost?: number;
       factor: number;
       barcode?: string;
     }[];
@@ -451,7 +452,7 @@ export const apiService = {
 
   // --- Presentations ---
 
-  async updatePresentation(presentationId: string, data: { presentation_name?: string; price_sale?: number; conversion_factor?: number; barcode?: string }): Promise<any> {
+  async updatePresentation(presentationId: string, data: { presentation_name?: string; price_sale?: number; cost_price?: number; conversion_factor?: number; barcode?: string }): Promise<any> {
     const res = await fetch(`${API_BASE_URL}/presentations/${presentationId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

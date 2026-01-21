@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS product_presentations (
   product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   presentation_name text NOT NULL,
   price_sale numeric(12,2) NOT NULL DEFAULT 0,
+  cost_price numeric(12,2) DEFAULT 0,
   conversion_factor integer NOT NULL DEFAULT 1,
   barcode text UNIQUE,
   is_active boolean NOT NULL DEFAULT true,
@@ -231,3 +232,14 @@ CREATE TABLE IF NOT EXISTS purchase_lines (
 );
 
 CREATE INDEX IF NOT EXISTS idx_purchase_lines_purchase ON purchase_lines(purchase_id);
+
+-- Migration: Add cost_price to product_presentations if not exists
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'product_presentations' AND column_name = 'cost_price'
+    ) THEN
+        ALTER TABLE product_presentations ADD COLUMN cost_price NUMERIC(12,2) DEFAULT 0;
+    END IF;
+END $$;

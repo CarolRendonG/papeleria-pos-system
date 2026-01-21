@@ -57,7 +57,15 @@ export const getPurchaseById = async (id: string) => {
     `, [id]);
     if (purchaseResult.rows.length === 0) return null;
 
-    const linesResult = await query('SELECT * FROM purchase_lines WHERE purchase_id = $1', [id]);
+    const linesResult = await query(`
+        SELECT
+            pl.*,
+            pr.name as product_name
+        FROM purchase_lines pl
+        LEFT JOIN product_presentations pp ON pl.product_presentation_id = pp.id
+        LEFT JOIN products pr ON pp.product_id = pr.id
+        WHERE pl.purchase_id = $1
+    `, [id]);
 
     return { ...purchaseResult.rows[0], lines: linesResult.rows };
 }

@@ -12,6 +12,7 @@ interface ProductPresentation {
     id: string;
     typeName: string;
     price: number;
+    cost: number;
     factor: number;
     barcode: string;
 }
@@ -25,12 +26,13 @@ interface PriceTier {
 interface AddProductModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onProductCreated: () => void;
+    onProductCreated: (product?: any) => void;
+    initialName?: string;
 }
 
-const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onProductCreated }) => {
+const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onProductCreated, initialName = '' }) => {
     // Product fields
-    const [name, setName] = useState('');
+    const [name, setName] = useState(initialName);
     const [sku, setSku] = useState('');
     const [initialStock, setInitialStock] = useState('');
     const [stockMin, setStockMin] = useState('');
@@ -59,6 +61,13 @@ const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onPr
             loadPresentationTypes();
         }
     }, [isOpen]);
+
+    // Update name when initialName changes
+    useEffect(() => {
+        if (isOpen && initialName) {
+            setName(initialName);
+        }
+    }, [isOpen, initialName]);
 
     const loadPresentationTypes = async () => {
         try {
@@ -124,6 +133,7 @@ const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onPr
             id: crypto.randomUUID(),
             typeName: type.name,
             price: 0,
+            cost: 0,
             factor: type.default_factor,
             barcode: ''
         }]);
@@ -181,7 +191,7 @@ const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onPr
         setLoading(true);
 
         try {
-            await apiService.createProduct({
+            const createdProduct = await apiService.createProduct({
                 name: name.trim(),
                 sku: sku.trim() || undefined,
                 stock_min: parseFloat(stockMin) || 0,
@@ -189,6 +199,7 @@ const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onPr
                 presentations: presentations.map(p => ({
                     name: p.typeName,
                     price: p.price,
+                    cost: p.cost || 0,
                     factor: p.factor,
                     barcode: p.barcode || undefined
                 })),
@@ -198,7 +209,7 @@ const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onPr
                 }))
             });
 
-            onProductCreated();
+            onProductCreated(createdProduct);
             handleClose();
         } catch (err: any) {
             setError(err.message);
@@ -378,13 +389,25 @@ const AddProductModal: React.FC<AddProductModalProps> = ({ isOpen, onClose, onPr
                                                 <ICONS.Delete />
                                             </button>
                                         </div>
-                                        <div className="grid grid-cols-3 gap-3">
+                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                                             <div>
-                                                <label className="block text-xs text-gray-600 mb-1">Precio *</label>
+                                                <label className="block text-xs text-gray-600 mb-1">Precio Venta *</label>
                                                 <input
                                                     type="number"
                                                     value={pres.price || ''}
                                                     onChange={e => updatePresentation(pres.id, 'price', parseFloat(e.target.value) || 0)}
+                                                    className="w-full p-2 border rounded"
+                                                    placeholder="0.00"
+                                                    min="0"
+                                                    step="0.01"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs text-gray-600 mb-1">Costo Proveedor</label>
+                                                <input
+                                                    type="number"
+                                                    value={pres.cost || ''}
+                                                    onChange={e => updatePresentation(pres.id, 'cost', parseFloat(e.target.value) || 0)}
                                                     className="w-full p-2 border rounded"
                                                     placeholder="0.00"
                                                     min="0"

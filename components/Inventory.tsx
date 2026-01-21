@@ -11,6 +11,7 @@ interface InventoryProduct {
     stock_min: number;
     category: string;
     status: 'OK' | 'Bajo stock' | 'Sin stock';
+    barcodes: string[];
 }
 
 const Inventory: React.FC = () => {
@@ -37,9 +38,15 @@ const Inventory: React.FC = () => {
         fetchInventory();
     }, []);
 
-    const filteredProducts = products.filter(p =>
-        p.name.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const filteredProducts = products.filter(p => {
+        const term = searchTerm.toLowerCase().trim();
+        if (!term) return true;
+        // Search by name
+        if (p.name.toLowerCase().includes(term)) return true;
+        // Search by barcode (exact or partial match)
+        if (p.barcodes && p.barcodes.some(bc => bc.toLowerCase().includes(term))) return true;
+        return false;
+    });
 
     if (loading) {
         return <div>Cargando inventario...</div>;
@@ -67,7 +74,7 @@ const Inventory: React.FC = () => {
             <div className="bg-white p-4 rounded-lg shadow mb-6">
                 <input
                     type="text"
-                    placeholder="Buscar producto por nombre..."
+                    placeholder="Buscar por nombre o código de barras..."
                     className="w-full p-2 border rounded-md"
                     value={searchTerm}
                     onChange={e => setSearchTerm(e.target.value)}

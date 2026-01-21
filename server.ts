@@ -689,10 +689,16 @@ app.get('/api/inventory', async (req, res) => {
                     WHEN COALESCE(s.qty_base, 0) <= 0 THEN 'Sin stock'
                     WHEN COALESCE(s.qty_base, 0) <= p.stock_min THEN 'Bajo stock'
                     ELSE 'OK'
-                END as status
+                END as status,
+                COALESCE(
+                    array_agg(pp.barcode) FILTER (WHERE pp.barcode IS NOT NULL AND pp.barcode != ''),
+                    ARRAY[]::text[]
+                ) as barcodes
             FROM products p
             LEFT JOIN stock s ON p.id = s.product_id AND s.store_id = $1
             LEFT JOIN product_categories pc ON p.category_id = pc.id
+            LEFT JOIN product_presentations pp ON p.id = pp.product_id AND pp.is_active = true
+            GROUP BY p.id, p.name, p.stock_min, pc.name, s.qty_base
             ORDER BY p.name;
         `, [DEFAULT_STORE_UUID]);
 
@@ -719,7 +725,7 @@ app.get('/api/inventory/:productId', async (req, res) => {
         }
 
         const presentationsResult = await query(`
-            SELECT id, presentation_name, price_sale, conversion_factor, barcode
+            SELECT id, presentation_name, price_sale, cost_price, conversion_factor, barcode
             FROM product_presentations
             WHERE product_id = $1;
         `, [productId]);
@@ -885,14 +891,14 @@ app.get('/api/customers/:id/credit-movements', async (req, res) => {
         if (!q) return res.json([]);
         try {
             const result = await query(
-                `SELECT p.id as product_id, p.name as product_name, pp.id as presentation_id, pp.presentation_name, pp.conversion_factor
+                `SELECT p.id as product_id, p.name as product_name, pp.id as presentation_id, pp.presentation_name, pp.conversion_factor, pp.barcode
                  FROM products p
                  JOIN product_presentations pp ON p.id = pp.product_id
                  WHERE pp.is_active = true
-                   AND (p.name ILIKE $1 OR pp.presentation_name ILIKE $1 OR pp.barcode = $2)
+                   AND (p.name ILIKE $1 OR pp.presentation_name ILIKE $1 OR pp.barcode ILIKE $1)
                  ORDER BY p.name, pp.conversion_factor
                  LIMIT 20`,
-                [`%${q}%`, q]
+                [`%${q}%`]
             );
             res.json(result.rows);
         } catch (err: any) {
@@ -1108,10 +1114,10 @@ app.post('/api/products', async (req, res) => {
         const createdPresentations = [];
         for (const pres of presentations) {
             const presResult = await query(
-                `INSERT INTO product_presentations (product_id, presentation_name, price_sale, conversion_factor, barcode)
-                 VALUES ($1, $2, $3, $4, $5)
-                 RETURNING id, presentation_name, price_sale, conversion_factor, barcode`,
-                [productId, pres.name, pres.price || 0, pres.factor || 1, pres.barcode || null]
+                `INSERT INTO product_presentations (product_id, presentation_name, price_sale, cost_price, conversion_factor, barcode)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 RETURNING id, presentation_name, price_sale, cost_price, conversion_factor, barcode`,
+                [productId, pres.name, pres.price || 0, pres.cost || 0, pres.factor || 1, pres.barcode || null]
             );
             createdPresentations.push(presResult.rows[0]);
         }
@@ -1440,7 +1446,7 @@ app.delete('/api/price-tiers/:id', async (req, res) => {
 // PUT /api/presentations/:id
 app.put('/api/presentations/:id', async (req, res) => {
     const { id } = req.params;
-    const { presentation_name, price_sale, conversion_factor, barcode } = req.body;
+    const { presentation_name, price_sale, cost_price, conversion_factor, barcode } = req.body;
 
     const updates: string[] = [];
     const values: any[] = [];
@@ -1453,6 +1459,10 @@ app.put('/api/presentations/:id', async (req, res) => {
     if (price_sale !== undefined) {
         updates.push(`price_sale = $${paramIndex++}`);
         values.push(price_sale);
+    }
+    if (cost_price !== undefined) {
+        updates.push(`cost_price = $${paramIndex++}`);
+        values.push(cost_price);
     }
     if (conversion_factor !== undefined) {
         updates.push(`conversion_factor = $${paramIndex++}`);

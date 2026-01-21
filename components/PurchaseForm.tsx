@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Purchase, Supplier, PurchaseLine } from '../types';
 import { apiService } from '../services/apiService';
 import { Autocomplete } from './Autocomplete';
+import AddProductModal from './AddProductModal';
 
 interface PurchaseFormProps {
   purchaseId?: string; // If provided, we are in edit mode
@@ -34,6 +35,11 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
     const [newSupplierName, setNewSupplierName] = useState('');
     const [newSupplierPhone, setNewSupplierPhone] = useState('');
     const [isCreatingSupplier, setIsCreatingSupplier] = useState(false);
+
+    // State for adding new product
+    const [showAddProductModal, setShowAddProductModal] = useState(false);
+    const [pendingProductLineIndex, setPendingProductLineIndex] = useState<number | null>(null);
+    const [initialProductName, setInitialProductName] = useState('');
     
     useEffect(() => {
         if (purchaseId) {
@@ -98,6 +104,32 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
         } finally {
             setIsCreatingSupplier(false);
         }
+    };
+
+    const handleAddNewProduct = (lineIndex: number, inputValue: string) => {
+        setPendingProductLineIndex(lineIndex);
+        setInitialProductName(inputValue);
+        setShowAddProductModal(true);
+    };
+
+    const handleProductCreated = async (newProduct: any) => {
+        // After product is created, fetch the presentations to get the first one
+        if (pendingProductLineIndex !== null && newProduct?.id) {
+            try {
+                // Search for the new product to get its presentation
+                const searchResults = await apiService.searchProductsForPurchase(newProduct.name);
+                if (searchResults.length > 0) {
+                    // Select the first presentation of the new product
+                    const firstPresentation = searchResults.find((p: any) => p.product_id === newProduct.id) || searchResults[0];
+                    handleProductSelect(pendingProductLineIndex, firstPresentation);
+                }
+            } catch (err) {
+                console.error('Error fetching new product presentations:', err);
+            }
+        }
+        setShowAddProductModal(false);
+        setPendingProductLineIndex(null);
+        setInitialProductName('');
     };
 
     const handleSave = async (post: boolean = false) => {
@@ -218,12 +250,19 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
                     <div key={index} className="grid grid-cols-12 gap-2 items-center">
                         <div className="col-span-6">
                            <Autocomplete<any>
-                                placeholder="Buscar producto por nombre o código..."
+                                placeholder="Buscar por nombre o código de barras..."
                                 fetchSuggestions={apiService.searchProductsForPurchase}
-                                renderSuggestion={(p) => <span>{p.product_name} ({p.presentation_name})</span>}
-                                getSuggestionValue={(p) => p.product_name}
+                                renderSuggestion={(p) => (
+                                    <span>
+                                        {p.product_name} ({p.presentation_name})
+                                        {p.barcode && <span className="text-gray-400 text-xs ml-2">[{p.barcode}]</span>}
+                                    </span>
+                                )}
+                                getSuggestionValue={(p) => `${p.product_name} - ${p.presentation_name}`}
                                 onSelect={(p) => handleProductSelect(index, p)}
                                 initialValue={line.presentation_name_snapshot}
+                                onAddNew={(inputValue) => handleAddNewProduct(index, inputValue)}
+                                addNewLabel="Agregar producto"
                            />
                         </div>
                         <input type="number" value={line.quantity || ''} onChange={e => handleLineChange(index, 'quantity', parseFloat(e.target.value))} placeholder="Cant." className="col-span-2 rounded-md border-gray-300 shadow-sm" />
@@ -256,6 +295,17 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
                     </button>
                 </div>
             </div>
+
+            <AddProductModal
+                isOpen={showAddProductModal}
+                onClose={() => {
+                    setShowAddProductModal(false);
+                    setPendingProductLineIndex(null);
+                    setInitialProductName('');
+                }}
+                onProductCreated={handleProductCreated}
+                initialName={initialProductName}
+            />
         </div>
     );
 };
