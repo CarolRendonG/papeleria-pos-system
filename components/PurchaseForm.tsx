@@ -117,7 +117,7 @@ const PurchaseForm: React.FC<PurchaseFormProps> = ({ purchaseId, onSave, onCance
         if (pendingProductLineIndex !== null && newProduct?.id) {
             try {
                 // Search for the new product to get its presentation
-                const searchResults = await apiService.searchProductsForPurchase(newProduct.name);
+                const searchResults = await apiService.searchProducts(newProduct.name);
                 if (searchResults.length > 0) {
                     // Select the first presentation of the new product
                     const firstPresentation = searchResults.find((p: any) => p.product_id === newProduct.id) || searchResults[0];

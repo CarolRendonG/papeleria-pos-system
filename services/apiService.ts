@@ -61,6 +61,64 @@ export const apiService = {
     return res.json();
   },
 
+  // --- Dashboard Endpoints ---
+
+  async getDashboardStats() {
+    const res = await fetch(`${API_BASE_URL}/dashboard/stats`);
+    if (!res.ok) throw new Error('Could not fetch dashboard stats');
+    return res.json();
+  },
+
+  async getSalesChartData(range: string = 'week', startDate?: string, endDate?: string) {
+    let url = `${API_BASE_URL}/dashboard/sales-chart?range=${range}`;
+    if (startDate && endDate) {
+      url += `&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Could not fetch sales chart data');
+    return res.json();
+  },
+
+  async getTopProducts(range: string = 'week', startDate?: string, endDate?: string) {
+    let url = `${API_BASE_URL}/dashboard/top-products?range=${range}`;
+    if (startDate && endDate) {
+      url += `&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Could not fetch top products');
+    return res.json();
+  },
+
+  async getProfitMarginProducts(range: string = 'week', startDate?: string, endDate?: string) {
+    let url = `${API_BASE_URL}/dashboard/profit-margin?range=${range}`;
+    if (startDate && endDate) {
+      url += `&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Could not fetch profit margin data');
+    return res.json();
+  },
+
+  async getProfitChartData(range: string = 'week', startDate?: string, endDate?: string) {
+    let url = `${API_BASE_URL}/dashboard/profit-chart?range=${range}`;
+    if (startDate && endDate) {
+      url += `&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Could not fetch profit chart data');
+    return res.json();
+  },
+
+  async getProfitSummary(range: string = 'week', startDate?: string, endDate?: string) {
+    let url = `${API_BASE_URL}/dashboard/profit-summary?range=${range}`;
+    if (startDate && endDate) {
+      url += `&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Could not fetch profit summary');
+    return res.json();
+  },
+
   // Obtener datos del ticket para imprimir
   async getReceipt(saleId: string) {
     const res = await fetch(`${API_BASE_URL}/sales/${saleId}/receipt`);
@@ -300,6 +358,14 @@ export const apiService = {
     return res.json();
   },
   
+  async searchProducts(query: string): Promise<any[]> {
+    if (!query) return [];
+    const res = await fetch(`${API_BASE_URL}/products/search?q=${encodeURIComponent(query)}`);
+    if (!res.ok) throw new Error('Could not search products');
+    return res.json();
+  },
+
+  // Alias for use in PurchaseForm - same as searchProducts
   async searchProductsForPurchase(query: string): Promise<any[]> {
     if (!query) return [];
     const res = await fetch(`${API_BASE_URL}/products/search?q=${encodeURIComponent(query)}`);
@@ -465,7 +531,7 @@ export const apiService = {
     return res.json();
   },
 
-  async createPresentation(productId: string, data: { presentation_name: string; price_sale?: number; conversion_factor?: number; barcode?: string }): Promise<any> {
+  async createPresentation(productId: string, data: { presentation_name: string; price_sale?: number; cost_price?: number; conversion_factor?: number; barcode?: string }): Promise<any> {
     const res = await fetch(`${API_BASE_URL}/products/${productId}/presentations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

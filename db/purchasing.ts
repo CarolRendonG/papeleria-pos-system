@@ -183,9 +183,9 @@ export const postPurchaseTransaction = async (purchaseId: string) => {
         const purchase = purchaseRes.rows[0];
         if(purchase.status !== 'DRAFT') throw new Error("Only DRAFT purchases can be posted.");
 
-        // 2. Get purchase lines
+        // 2. Get purchase lines (including cost_price and product_presentation_id for cost update)
         const linesRes = await query(
-            `SELECT pl.quantity, pl.conversion_factor_snapshot, pp.product_id
+            `SELECT pl.quantity, pl.conversion_factor_snapshot, pl.cost_price, pl.product_presentation_id, pp.product_id
              FROM purchase_lines pl
              JOIN product_presentations pp ON pl.product_presentation_id = pp.id
              WHERE pl.purchase_id = $1`,
@@ -200,14 +200,14 @@ export const postPurchaseTransaction = async (purchaseId: string) => {
         // 4. Create inventory movements and update stock for each line
         for (const line of lines) {
             const qtyBase = line.quantity * line.conversion_factor_snapshot;
-            
+
             // a. Insert movement
             await query(
                 `INSERT INTO inventory_movements (store_id, product_id, movement_type, qty_base, reference_id)
                  VALUES ($1, $2, 'PURCHASE', $3, $4)`,
                 [purchase.store_id, line.product_id, qtyBase, purchaseId]
             );
-            
+
             // b. Upsert stock
             await query(
                 `INSERT INTO stock (store_id, product_id, qty_base, updated_at)
@@ -216,6 +216,16 @@ export const postPurchaseTransaction = async (purchaseId: string) => {
                  DO UPDATE SET qty_base = stock.qty_base + $3, updated_at = now()`,
                 [purchase.store_id, line.product_id, qtyBase]
             );
+
+            // c. Update cost_price in products table (cost per base unit)
+            // Calculate: cost per base unit = purchase cost per presentation / conversion factor
+            if (line.cost_price && line.cost_price > 0 && line.conversion_factor_snapshot > 0) {
+                const costPerBaseUnit = line.cost_price / line.conversion_factor_snapshot;
+                await query(
+                    `UPDATE products SET cost_price = $1 WHERE id = $2`,
+                    [costPerBaseUnit, line.product_id]
+                );
+            }
         }
 
         await query('COMMIT');

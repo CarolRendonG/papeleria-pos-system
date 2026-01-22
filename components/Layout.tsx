@@ -35,14 +35,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
             onClick={() => setActiveTab('pos')} 
           />
           <NavItem 
-            icon={<ICONS.History />} 
-            label="Historial de Ventas" 
-            active={activeTab === 'salesHistory'} 
-            onClick={() => setActiveTab('salesHistory')} 
-          />
-          <NavItem 
             icon={<ICONS.List />} 
-            label="Listas Escolares" 
+            label="Cotización de lista" 
             active={activeTab === 'listas'} 
             onClick={() => setActiveTab('listas')} 
           />
@@ -71,10 +65,10 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
             onClick={() => setActiveTab('accountsReceivable')} 
           />
           <NavItem 
-            icon={<ICONS.AI />} 
-            label="Asistente AI" 
-            active={activeTab === 'ai'} 
-            onClick={() => setActiveTab('ai')} 
+            icon={<ICONS.History />} 
+            label="Historial de Ventas" 
+            active={activeTab === 'salesHistory'} 
+            onClick={() => setActiveTab('salesHistory')} 
           />
         </nav>
 
@@ -99,7 +93,18 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, onli
       {/* Main Content */}
       <main className="flex-1 flex flex-col overflow-hidden relative">
         <header className="h-16 bg-white border-b flex items-center justify-between px-8 shrink-0">
-          <h1 className="text-xl font-semibold capitalize text-gray-700">{activeTab === 'pos' ? 'Punto de Venta' : activeTab}</h1>
+          <h1 className="text-xl font-semibold text-gray-700">{
+            {
+              dashboard: 'Panel',
+              pos: 'Punto de Venta',
+              listas: 'Cotización de Lista',
+              inventory: 'Inventario',
+              purchases: 'Compras',
+              customers: 'Clientes',
+              accountsReceivable: 'Cuentas por Cobrar',
+              salesHistory: 'Historial de Ventas'
+            }[activeTab] || activeTab
+          }</h1>
           <div className="flex items-center gap-4">
             <span className="text-sm text-gray-500 hidden sm:block">Sucursal Matriz - Terminal 01</span>
             <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold">

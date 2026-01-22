@@ -7,6 +7,8 @@ interface Product {
     name: string;
     base_unit: string;
     stock_min: number;
+    cost_price: number;
+    location: string;
     category: string;
     stock_actual: number;
 }
@@ -15,7 +17,6 @@ interface Presentation {
     id: string;
     presentation_name: string;
     price_sale: number;
-    cost_price: number;
     conversion_factor: number;
     barcode: string;
 }
@@ -55,6 +56,8 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
     const [editName, setEditName] = useState('');
     const [editStockMin, setEditStockMin] = useState('');
     const [editStockActual, setEditStockActual] = useState('');
+    const [editCostPrice, setEditCostPrice] = useState('');
+    const [editLocation, setEditLocation] = useState('');
 
     // Presentation types for adding new presentations
     const [presentationTypes, setPresentationTypes] = useState<{ id: string; name: string; default_factor: number }[]>([]);
@@ -91,6 +94,8 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
             setEditName(detailData.product.name);
             setEditStockMin(detailData.product.stock_min?.toString() || '0');
             setEditStockActual(detailData.product.stock_actual?.toString() || '0');
+            setEditCostPrice(detailData.product.cost_price?.toString() || '0');
+            setEditLocation(detailData.product.location || '');
         } catch (error) {
             console.error(error);
             setError('Error al cargar el detalle del producto.');
@@ -109,10 +114,12 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
         setError(null);
 
         try {
-            // Update product basic info
+            // Update product basic info (including cost_price and location)
             await apiService.updateProduct(productId, {
                 name: editName,
-                stock_min: parseFloat(editStockMin) || 0
+                stock_min: parseFloat(editStockMin) || 0,
+                cost_price: parseFloat(editCostPrice) || 0,
+                location: editLocation || null
             });
 
             // Update stock if changed
@@ -251,6 +258,8 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
                                             setEditName(product.name);
                                             setEditStockMin(product.stock_min?.toString() || '0');
                                             setEditStockActual(product.stock_actual?.toString() || '0');
+                                            setEditCostPrice(product.cost_price?.toString() || '0');
+                                            setEditLocation(product.location || '');
                                         }}
                                         className="bg-gray-300 text-gray-700 px-3 py-1 rounded text-sm font-semibold hover:bg-gray-400"
                                     >
@@ -291,17 +300,50 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
                                         />
                                     </div>
                                 </div>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Costo Proveedor (por unidad base)</label>
+                                        <input
+                                            type="number"
+                                            value={editCostPrice}
+                                            onChange={e => setEditCostPrice(e.target.value)}
+                                            className="w-full p-2 border rounded-lg"
+                                            step="0.01"
+                                            min="0"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Ubicación en Tienda</label>
+                                        <input
+                                            type="text"
+                                            value={editLocation}
+                                            onChange={e => setEditLocation(e.target.value)}
+                                            className="w-full p-2 border rounded-lg"
+                                            placeholder="Ej: Pasillo 3, Estante B"
+                                        />
+                                    </div>
+                                </div>
                             </div>
                         ) : (
                             <>
                                 <h3 className="text-2xl font-bold text-gray-800 mb-2">{product.name}</h3>
                                 <p className="text-gray-600">Categoría: {product.category || 'N/A'}</p>
                                 <p className="text-gray-600">Unidad Base: {product.base_unit}</p>
+                                {product.location && (
+                                    <p className="text-gray-600 flex items-center gap-1">
+                                        <span className="text-indigo-600">📍</span> Ubicación: <span className="font-medium">{product.location}</span>
+                                    </p>
+                                )}
                                 <div className="mt-4 pt-4 border-t">
                                     <p className="text-lg font-bold">
                                         Stock Actual: <span className="text-indigo-600 font-mono">{product.stock_actual}</span>
                                     </p>
                                     <p className="text-sm text-gray-500">Mínimo para alerta: {product.stock_min}</p>
+                                    {(product.cost_price || 0) > 0 && (
+                                        <p className="text-sm text-green-700 mt-2">
+                                            Costo Proveedor: <span className="font-mono font-semibold">${Number(product.cost_price).toFixed(2)}</span> / unidad base
+                                        </p>
+                                    )}
                                 </div>
                             </>
                         )}
@@ -348,7 +390,7 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
                                         type="number"
                                         value={newPresPrice}
                                         onChange={e => setNewPresPrice(e.target.value)}
-                                        placeholder="Precio"
+                                        placeholder="Precio Venta"
                                         className="p-2 border rounded text-sm"
                                     />
                                     <input
@@ -389,7 +431,7 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
                                             <ICONS.Delete />
                                         </button>
                                     </div>
-                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
+                                    <div className="grid grid-cols-3 gap-2 text-sm">
                                         <div>
                                             <label className="text-xs text-gray-500">Precio Venta</label>
                                             <input
@@ -398,18 +440,6 @@ const InventoryDetail: React.FC<InventoryDetailProps> = ({ productId, onBack }) 
                                                 onBlur={e => {
                                                     const val = parseFloat(e.target.value);
                                                     if (val !== p.price_sale) handleUpdatePresentation(p, 'price_sale', val);
-                                                }}
-                                                className="w-full p-1 border rounded text-sm"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-xs text-gray-500">Costo Proveedor</label>
-                                            <input
-                                                type="number"
-                                                defaultValue={p.cost_price || 0}
-                                                onBlur={e => {
-                                                    const val = parseFloat(e.target.value);
-                                                    if (val !== (p.cost_price || 0)) handleUpdatePresentation(p, 'cost_price', val);
                                                 }}
                                                 className="w-full p-1 border rounded text-sm"
                                             />

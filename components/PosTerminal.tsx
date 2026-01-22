@@ -26,14 +26,21 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
 
   // Customer state
   const [customerSearch, setCustomerSearch] = useState('');
-  const [searchResults, setSearchResults] = useState<Customer[]>([]);
+  const [customerSearchResults, setCustomerSearchResults] = useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
-  const debouncedSearchTerm = useDebounce(customerSearch, 300);
+  const [isCustomerSearching, setIsCustomerSearching] = useState(false);
+  const debouncedCustomerSearch = useDebounce(customerSearch, 300);
+
+  // Product search state
+  const [productSearchResults, setProductSearchResults] = useState<any[]>([]);
+  const [isProductSearching, setIsProductSearching] = useState(false);
+  const debouncedBarcode = useDebounce(barcode, 300);
+
 
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const parkLabelInputRef = useRef<HTMLInputElement>(null);
   const customerSearchRef = useRef<HTMLDivElement>(null);
+  const productSearchRef = useRef<HTMLFormElement>(null);
 
   // Calculate prices with price tiers when cart changes
   useEffect(() => {
@@ -69,64 +76,96 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
 
   // Effect for customer search
   useEffect(() => {
-    if (debouncedSearchTerm) {
-      setIsSearching(true);
-      apiService.searchCustomers(debouncedSearchTerm).then(results => {
-        setSearchResults(results);
-        setIsSearching(false);
+    if (debouncedCustomerSearch) {
+      setIsCustomerSearching(true);
+      apiService.searchCustomers(debouncedCustomerSearch).then(results => {
+        setCustomerSearchResults(results);
+        setIsCustomerSearching(false);
       });
     } else {
-      setSearchResults([]);
+      setCustomerSearchResults([]);
     }
-  }, [debouncedSearchTerm]);
+  }, [debouncedCustomerSearch]);
   
+  // Effect for product search
+  useEffect(() => {
+    if (debouncedBarcode && debouncedBarcode.length > 2) {
+      setIsProductSearching(true);
+      apiService.searchProducts(debouncedBarcode).then(results => {
+        setProductSearchResults(Array.isArray(results) ? results : []);
+        setIsProductSearching(false);
+      }).catch((err) => {
+        console.error('Error searching products:', err);
+        setIsProductSearching(false);
+        setProductSearchResults([]);
+      });
+    } else {
+      setProductSearchResults([]);
+    }
+  }, [debouncedBarcode]);
+
   // Close search results when clicking outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (customerSearchRef.current && !customerSearchRef.current.contains(event.target as Node)) {
-        setSearchResults([]);
+        setCustomerSearchResults([]);
         setCustomerSearch('');
+      }
+      if (productSearchRef.current && !productSearchRef.current.contains(event.target as Node)) {
+        setProductSearchResults([]);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [customerSearchRef]);
+  }, [customerSearchRef, productSearchRef]);
 
+  const handleProductSelect = (product: any) => {
+    addToCart(product);
+    setBarcode('');
+    setProductSearchResults([]);
+  };
 
   const handleBarcodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!barcode) return;
     
+    if (productSearchResults.length > 0) {
+      handleProductSelect(productSearchResults[0]);
+      return;
+    }
+    
     setError(null);
     try {
       const data = await apiService.getByBarcode(barcode);
       addToCart(data);
+      setBarcode('');
     } catch (err) {
       setError(`Código ${barcode} no encontrado.`);
       setTimeout(() => setError(null), 2000);
+      setBarcode(''); // Clear even on error
     }
-    setBarcode('');
   };
 
   const addToCart = (data: any) => {
+    const price = Number(data.price) || Number(data.price_sale) || 0;
     setCart(prev => {
-      const existing = prev.find(item => item.presentationId === data.product_presentation_id);
+      const existing = prev.find(item => item.presentationId === (data.presentation_id || data.product_presentation_id));
       if (existing) {
-        return prev.map(item => 
-          item.presentationId === data.product_presentation_id
+        return prev.map(item =>
+          item.presentationId === (data.presentation_id || data.product_presentation_id)
             ? { ...item, quantity: item.quantity + 1, total: (item.quantity + 1) * item.pricePerUnit }
             : item
         );
       }
       return [...prev, {
         productId: data.product_id,
-        presentationId: data.product_presentation_id,
+        presentationId: data.presentation_id || data.product_presentation_id,
         productName: data.product_name,
         presentationName: data.presentation_name,
         quantity: 1,
-        pricePerUnit: parseFloat(data.price),
-        total: parseFloat(data.price),
-        factor: data.conversion_factor
+        pricePerUnit: price,
+        total: price,
+        factor: data.conversion_factor || 1
       }];
     });
   };
@@ -190,7 +229,7 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
   const handleSelectCustomer = (customer: Customer) => {
     setSelectedCustomer(customer);
     setCustomerSearch('');
-    setSearchResults([]);
+    setCustomerSearchResults([]);
   };
 
   const onRestoreCart = (restoredItems: CartItem[]) => {
@@ -225,12 +264,12 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 h-full relative">
       <div className="lg:col-span-8 flex flex-col gap-4">
         <div className="flex flex-col gap-2">
-          <form onSubmit={handleBarcodeSubmit} className="relative">
+          <form onSubmit={handleBarcodeSubmit} className="relative" ref={productSearchRef}>
             <input
               ref={barcodeInputRef}
               type="text"
               className="w-full bg-white border border-gray-300 rounded-xl px-4 py-4 text-xl font-mono shadow-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-              placeholder="Escanear código de barras..."
+              placeholder="Buscar por nombre o escanear código..."
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
               disabled={isProcessing || !!lastSale || isParking}
@@ -239,6 +278,27 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
               {error && <span className="text-red-500 text-xs font-bold animate-pulse">{error}</span>}
               <button type="submit" className={`px-2 py-1 rounded border text-xs font-semibold transition-colors ${barcode ? 'bg-green-500 text-white border-green-600' : 'bg-gray-100 text-gray-400'}`} disabled={!barcode}>ENTER</button>
             </div>
+            
+            {isProductSearching && <div className="absolute right-20 top-1/2 -translate-y-1/2 text-gray-400">Buscando...</div>}
+            {Array.isArray(productSearchResults) && productSearchResults.length > 0 && (
+              <div className="absolute z-20 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-80 overflow-y-auto">
+                <ul>
+                  {productSearchResults.map((product, index) => (
+                    <li
+                      key={product?.presentation_id || index}
+                      onClick={() => handleProductSelect(product)}
+                      className="px-4 py-3 hover:bg-indigo-50 cursor-pointer border-b"
+                    >
+                      <p className="font-semibold text-gray-800">{product?.product_name || 'Sin nombre'} - {product?.presentation_name || ''}</p>
+                      <div className="flex justify-between text-sm">
+                          <span className="text-gray-500">Precio: ${(Number(product?.price) || 0).toFixed(2)}</span>
+                          {product?.barcode && <span className="text-gray-400 font-mono text-xs">[{product.barcode}]</span>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </form>
         </div>
         <ParkedSales onRestore={onRestoreCart} refreshTrigger={refreshParkedSales} />
@@ -276,11 +336,11 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
                 placeholder="Buscar cliente por nombre o teléfono..."
                 className="w-full bg-white border border-gray-300 rounded-lg px-4 py-2 text-sm shadow-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               />
-              {isSearching && <div className="absolute right-3 top-2.5 text-gray-400">Buscando...</div>}
-              {searchResults.length > 0 && (
+              {isCustomerSearching && <div className="absolute right-3 top-2.5 text-gray-400">Buscando...</div>}
+              {customerSearchResults.length > 0 && (
                 <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg">
                   <ul>
-                    {searchResults.map(customer => (
+                    {customerSearchResults.map(customer => (
                       <li key={customer.id} onClick={() => handleSelectCustomer(customer)} className="px-4 py-2 hover:bg-indigo-50 cursor-pointer">
                         <p className="font-semibold text-sm">{customer.name}</p>
                         <p className="text-xs text-gray-500">{customer.phone}</p>
@@ -303,10 +363,15 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
                 <div>
                   <h3 className="font-bold text-gray-800 leading-tight">{item.productName}</h3>
                   <p className="text-xs text-gray-500">{item.presentationName}</p>
-                  {item.hasTierDiscount && (
+                  {item.hasTierDiscount ? (
                     <p className="text-xs text-green-600 font-semibold">
-                      Precio por volumen: ${item.pricePerUnit.toFixed(2)} c/u
-                      <span className="line-through text-gray-400 ml-1">${item.originalPrice.toFixed(2)}</span>
+                      ${(item.pricePerUnit || 0).toFixed(2)} c/u
+                      <span className="line-through text-gray-400 ml-2">${(item.originalPrice || 0).toFixed(2)}</span>
+                      <span className="ml-1 text-green-700">(Precio por volumen)</span>
+                    </p>
+                  ) : (
+                    <p className="text-xs text-gray-600">
+                      ${(item.pricePerUnit || 0).toFixed(2)} c/u
                     </p>
                   )}
                 </div>
@@ -314,7 +379,7 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
                   <input type="number" value={item.quantity} onChange={(e) => handleQuantityChange(item.presentationId, e.target.value)} className="w-16 text-center border rounded-md py-1" min="1" />
                   <div className="w-24 text-right">
                     <span className={`font-bold ${item.hasTierDiscount ? 'text-green-600' : 'text-gray-900'}`}>
-                      ${item.total.toFixed(2)}
+                      ${(item.total || 0).toFixed(2)}
                     </span>
                   </div>
                   <button onClick={() => removeFromCart(item.presentationId)} className="text-red-500 hover:text-red-700 p-1 rounded-full hover:bg-red-100">
@@ -345,7 +410,7 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
               </div>
             </div>
           </div>
-          <div className="flex justify-between items-center mb-4"><span className="text-lg opacity-80">Total</span><span className="text-4xl font-black">${calculatedTotal.toFixed(2)}</span></div>
+          <div className="flex justify-between items-center mb-4"><span className="text-lg opacity-80">Total</span><span className="text-4xl font-black">${(calculatedTotal || 0).toFixed(2)}</span></div>
           <button onClick={handleCheckout} disabled={cart.length === 0 || isProcessing || !!lastSale} className={`w-full py-4 rounded-xl font-bold text-xl transition-all flex items-center justify-center gap-3 ${cart.length > 0 && !isProcessing && !lastSale ? 'bg-green-500 hover:bg-green-600 shadow-lg' : 'bg-slate-700 opacity-50 cursor-not-allowed'}`}>
             {isProcessing ? 'PROCESANDO...' : 'COBRAR (F5)'}
           </button>

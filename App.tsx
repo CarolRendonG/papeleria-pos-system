@@ -3,7 +3,7 @@ import Layout from './components/Layout';
 import PosTerminal from './components/PosTerminal';
 import Inventory from './components/Inventory';
 import Dashboard from './components/Dashboard';
-import AIAssistant from './components/AIAssistant';
+
 import SchoolListImport from './components/SchoolListImport';
 import Customers from './components/Customers';
 import AccountsReceivable from './components/AccountsReceivable';
@@ -32,8 +32,7 @@ const App: React.FC = () => {
         return <Inventory />;
       case 'dashboard':
         return <Dashboard />;
-      case 'ai':
-        return <AIAssistant />;
+
       case 'listas':
         return <SchoolListImport />;
       case 'customers':

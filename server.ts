@@ -374,6 +374,417 @@ app.get('/api/sales/history', async (req, res) => {
     }
 });
 
+// ===================================================================================
+// ========================== DASHBOARD ENDPOINTS ====================================
+// ===================================================================================
+
+// GET /api/dashboard/stats - Get today's stats (sales, transactions, critical items)
+app.get('/api/dashboard/stats', async (_, res) => {
+    try {
+        // Today's date range
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const tomorrow = new Date(today);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+
+        // Yesterday for comparison
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+
+        // Today's sales total
+        const todaySalesResult = await query(`
+            SELECT COALESCE(SUM(total), 0) as total, COUNT(*) as transactions
+            FROM sales
+            WHERE created_at >= $1 AND created_at < $2
+        `, [today.toISOString(), tomorrow.toISOString()]);
+
+        // Yesterday's sales for comparison
+        const yesterdaySalesResult = await query(`
+            SELECT COALESCE(SUM(total), 0) as total
+            FROM sales
+            WHERE created_at >= $1 AND created_at < $2
+        `, [yesterday.toISOString(), today.toISOString()]);
+
+        const todayTotal = parseFloat(todaySalesResult.rows[0].total) || 0;
+        const todayTransactions = parseInt(todaySalesResult.rows[0].transactions) || 0;
+        const yesterdayTotal = parseFloat(yesterdaySalesResult.rows[0].total) || 0;
+
+        // Calculate percentage change
+        let salesTrend = 0;
+        if (yesterdayTotal > 0) {
+            salesTrend = ((todayTotal - yesterdayTotal) / yesterdayTotal) * 100;
+        }
+
+        // Critical items (products below stock_min)
+        const criticalItemsResult = await query(`
+            SELECT COUNT(*) as count
+            FROM products p
+            LEFT JOIN stock s ON p.id = s.product_id AND s.store_id = $1
+            WHERE COALESCE(s.qty_base, 0) <= p.stock_min
+        `, [DEFAULT_STORE_UUID]);
+
+        const criticalItems = parseInt(criticalItemsResult.rows[0].count) || 0;
+
+        res.json({
+            salesToday: todayTotal,
+            salesTrend: salesTrend,
+            transactions: todayTransactions,
+            criticalItems: criticalItems
+        });
+    } catch (err) {
+        console.error("Error fetching dashboard stats:", err);
+        res.status(500).json({ error: 'Error al obtener estadísticas del dashboard.' });
+    }
+});
+
+// GET /api/dashboard/sales-chart - Get sales data for chart
+app.get('/api/dashboard/sales-chart', async (req, res) => {
+    const { range = 'week', startDate, endDate } = req.query;
+
+    try {
+        let dateFilter = '';
+        let groupBy = '';
+        let dateFormat = '';
+        const params: any[] = [];
+
+        const now = new Date();
+
+        if (startDate && endDate) {
+            // Custom date range
+            dateFilter = 'WHERE s.created_at >= $1 AND s.created_at <= $2';
+            params.push(startDate, endDate);
+            // Determine grouping based on range span
+            const start = new Date(startDate as string);
+            const end = new Date(endDate as string);
+            const daysDiff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+
+            if (daysDiff <= 31) {
+                groupBy = "DATE(s.created_at)";
+                dateFormat = "TO_CHAR(DATE(s.created_at), 'DD/MM')";
+            } else if (daysDiff <= 365) {
+                groupBy = "DATE_TRUNC('week', s.created_at)";
+                dateFormat = "TO_CHAR(DATE_TRUNC('week', s.created_at), 'DD/MM')";
+            } else {
+                groupBy = "DATE_TRUNC('month', s.created_at)";
+                dateFormat = "TO_CHAR(DATE_TRUNC('month', s.created_at), 'Mon YY')";
+            }
+        } else if (range === 'week') {
+            const weekAgo = new Date(now);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            dateFilter = 'WHERE s.created_at >= $1';
+            params.push(weekAgo.toISOString());
+            groupBy = "DATE(s.created_at)";
+            dateFormat = "TO_CHAR(DATE(s.created_at), 'Dy')";
+        } else if (range === 'month') {
+            const monthAgo = new Date(now);
+            monthAgo.setMonth(monthAgo.getMonth() - 1);
+            dateFilter = 'WHERE s.created_at >= $1';
+            params.push(monthAgo.toISOString());
+            groupBy = "DATE(s.created_at)";
+            dateFormat = "TO_CHAR(DATE(s.created_at), 'DD/MM')";
+        } else if (range === 'year') {
+            const yearAgo = new Date(now);
+            yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+            dateFilter = 'WHERE s.created_at >= $1';
+            params.push(yearAgo.toISOString());
+            groupBy = "DATE_TRUNC('month', s.created_at)";
+            dateFormat = "TO_CHAR(DATE_TRUNC('month', s.created_at), 'Mon')";
+        }
+
+        const result = await query(`
+            SELECT
+                ${dateFormat} as name,
+                ${groupBy} as date_group,
+                COALESCE(SUM(s.total), 0) as sales
+            FROM sales s
+            ${dateFilter}
+            GROUP BY ${groupBy}
+            ORDER BY ${groupBy} ASC
+        `, params);
+
+        res.json(result.rows);
+    } catch (err) {
+        console.error("Error fetching sales chart data:", err);
+        res.status(500).json({ error: 'Error al obtener datos del gráfico.' });
+    }
+});
+
+// GET /api/dashboard/top-products - Get top selling products
+app.get('/api/dashboard/top-products', async (req, res) => {
+    const { range = 'week', startDate, endDate } = req.query;
+
+    try {
+        let dateFilter = '';
+        const params: any[] = [];
+        const now = new Date();
+
+        if (startDate && endDate) {
+            dateFilter = 'AND s.created_at >= $1 AND s.created_at <= $2';
+            params.push(startDate, endDate);
+        } else if (range === 'week') {
+            const weekAgo = new Date(now);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(weekAgo.toISOString());
+        } else if (range === 'month') {
+            const monthAgo = new Date(now);
+            monthAgo.setMonth(monthAgo.getMonth() - 1);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(monthAgo.toISOString());
+        } else if (range === 'year') {
+            const yearAgo = new Date(now);
+            yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(yearAgo.toISOString());
+        }
+
+        const result = await query(`
+            SELECT
+                p.name as product_name,
+                SUM(si.qty * si.conversion_factor_snapshot) as total_units,
+                SUM(si.qty * si.unit_price) as total_revenue
+            FROM sale_items si
+            JOIN sales s ON si.sale_id = s.id
+            JOIN product_presentations pp ON si.product_presentation_id = pp.id
+            JOIN products p ON pp.product_id = p.id
+            WHERE 1=1 ${dateFilter}
+            GROUP BY p.id, p.name
+            ORDER BY total_units DESC
+            LIMIT 5
+        `, params);
+
+        // Calculate percentages relative to top seller
+        const products = result.rows;
+        const maxUnits = products.length > 0 ? parseFloat(products[0].total_units) : 1;
+
+        const productsWithPercentage = products.map((p: any) => ({
+            name: p.product_name,
+            units: parseFloat(p.total_units),
+            revenue: parseFloat(p.total_revenue),
+            percentage: Math.round((parseFloat(p.total_units) / maxUnits) * 100)
+        }));
+
+        res.json(productsWithPercentage);
+    } catch (err) {
+        console.error("Error fetching top products:", err);
+        res.status(500).json({ error: 'Error al obtener productos top.' });
+    }
+});
+
+// GET /api/dashboard/profit-margin - Get products with highest profit margins
+app.get('/api/dashboard/profit-margin', async (req, res) => {
+    const { range = 'week', startDate, endDate } = req.query;
+
+    try {
+        let dateFilter = '';
+        const params: any[] = [];
+        const now = new Date();
+
+        if (startDate && endDate) {
+            dateFilter = 'AND s.created_at >= $1 AND s.created_at <= $2';
+            params.push(startDate, endDate);
+        } else if (range === 'week') {
+            const weekAgo = new Date(now);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(weekAgo.toISOString());
+        } else if (range === 'month') {
+            const monthAgo = new Date(now);
+            monthAgo.setMonth(monthAgo.getMonth() - 1);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(monthAgo.toISOString());
+        } else if (range === 'year') {
+            const yearAgo = new Date(now);
+            yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(yearAgo.toISOString());
+        }
+
+        // Get products with sales and calculate profit margin
+        const result = await query(`
+            SELECT
+                p.name as product_name,
+                p.cost_price,
+                MIN(pp.price_sale) as min_price,
+                SUM(si.qty * si.conversion_factor_snapshot) as total_units,
+                SUM(si.qty * si.unit_price) as total_revenue,
+                SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)) as total_cost,
+                SUM(si.qty * si.unit_price) - SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)) as total_profit,
+                CASE
+                    WHEN SUM(si.qty * si.unit_price) > 0
+                    THEN ((SUM(si.qty * si.unit_price) - SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0))) / SUM(si.qty * si.unit_price)) * 100
+                    ELSE 0
+                END as margin_percent
+            FROM sale_items si
+            JOIN sales s ON si.sale_id = s.id
+            JOIN product_presentations pp ON si.product_presentation_id = pp.id
+            JOIN products p ON pp.product_id = p.id
+            WHERE p.cost_price > 0 ${dateFilter}
+            GROUP BY p.id, p.name, p.cost_price
+            HAVING SUM(si.qty * si.unit_price) > 0
+            ORDER BY margin_percent DESC
+            LIMIT 10
+        `, params);
+
+        const products = result.rows.map((p: any) => ({
+            name: p.product_name,
+            costPrice: parseFloat(p.cost_price) || 0,
+            minSalePrice: parseFloat(p.min_price) || 0,
+            totalUnits: parseFloat(p.total_units) || 0,
+            totalRevenue: parseFloat(p.total_revenue) || 0,
+            totalCost: parseFloat(p.total_cost) || 0,
+            totalProfit: parseFloat(p.total_profit) || 0,
+            marginPercent: parseFloat(p.margin_percent) || 0
+        }));
+
+        res.json(products);
+    } catch (err) {
+        console.error("Error fetching profit margin:", err);
+        res.status(500).json({ error: 'Error al obtener margen de ganancia.' });
+    }
+});
+
+// GET /api/dashboard/profit-chart - Get profit over time
+app.get('/api/dashboard/profit-chart', async (req, res) => {
+    const { range = 'week', startDate, endDate } = req.query;
+
+    try {
+        let dateFilter = '';
+        let groupBy = '';
+        let dateFormat = '';
+        const params: any[] = [];
+
+        const now = new Date();
+
+        if (startDate && endDate) {
+            dateFilter = 'WHERE s.created_at >= $1 AND s.created_at <= $2';
+            params.push(startDate, endDate);
+            const start = new Date(startDate as string);
+            const end = new Date(endDate as string);
+            const daysDiff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+
+            if (daysDiff <= 31) {
+                groupBy = "DATE(s.created_at)";
+                dateFormat = "TO_CHAR(DATE(s.created_at), 'DD/MM')";
+            } else if (daysDiff <= 365) {
+                groupBy = "DATE_TRUNC('week', s.created_at)";
+                dateFormat = "TO_CHAR(DATE_TRUNC('week', s.created_at), 'DD/MM')";
+            } else {
+                groupBy = "DATE_TRUNC('month', s.created_at)";
+                dateFormat = "TO_CHAR(DATE_TRUNC('month', s.created_at), 'Mon YY')";
+            }
+        } else if (range === 'week') {
+            const weekAgo = new Date(now);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            dateFilter = 'WHERE s.created_at >= $1';
+            params.push(weekAgo.toISOString());
+            groupBy = "DATE(s.created_at)";
+            dateFormat = "TO_CHAR(DATE(s.created_at), 'Dy')";
+        } else if (range === 'month') {
+            const monthAgo = new Date(now);
+            monthAgo.setMonth(monthAgo.getMonth() - 1);
+            dateFilter = 'WHERE s.created_at >= $1';
+            params.push(monthAgo.toISOString());
+            groupBy = "DATE(s.created_at)";
+            dateFormat = "TO_CHAR(DATE(s.created_at), 'DD/MM')";
+        } else if (range === 'year') {
+            const yearAgo = new Date(now);
+            yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+            dateFilter = 'WHERE s.created_at >= $1';
+            params.push(yearAgo.toISOString());
+            groupBy = "DATE_TRUNC('month', s.created_at)";
+            dateFormat = "TO_CHAR(DATE_TRUNC('month', s.created_at), 'Mon')";
+        }
+
+        const result = await query(`
+            SELECT
+                ${dateFormat} as name,
+                ${groupBy} as date_group,
+                COALESCE(SUM(si.qty * si.unit_price), 0) as revenue,
+                COALESCE(SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)), 0) as cost,
+                COALESCE(SUM(si.qty * si.unit_price), 0) - COALESCE(SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)), 0) as profit
+            FROM sales s
+            JOIN sale_items si ON si.sale_id = s.id
+            JOIN product_presentations pp ON si.product_presentation_id = pp.id
+            JOIN products p ON pp.product_id = p.id
+            ${dateFilter}
+            GROUP BY ${groupBy}
+            ORDER BY ${groupBy} ASC
+        `, params);
+
+        const chartData = result.rows.map((row: any) => ({
+            name: row.name,
+            revenue: parseFloat(row.revenue) || 0,
+            cost: parseFloat(row.cost) || 0,
+            profit: parseFloat(row.profit) || 0
+        }));
+
+        res.json(chartData);
+    } catch (err) {
+        console.error("Error fetching profit chart data:", err);
+        res.status(500).json({ error: 'Error al obtener datos de utilidad.' });
+    }
+});
+
+// GET /api/dashboard/profit-summary - Get total profit summary
+app.get('/api/dashboard/profit-summary', async (req, res) => {
+    const { range = 'week', startDate, endDate } = req.query;
+
+    try {
+        let dateFilter = '';
+        const params: any[] = [];
+        const now = new Date();
+
+        if (startDate && endDate) {
+            dateFilter = 'AND s.created_at >= $1 AND s.created_at <= $2';
+            params.push(startDate, endDate);
+        } else if (range === 'week') {
+            const weekAgo = new Date(now);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(weekAgo.toISOString());
+        } else if (range === 'month') {
+            const monthAgo = new Date(now);
+            monthAgo.setMonth(monthAgo.getMonth() - 1);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(monthAgo.toISOString());
+        } else if (range === 'year') {
+            const yearAgo = new Date(now);
+            yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+            dateFilter = 'AND s.created_at >= $1';
+            params.push(yearAgo.toISOString());
+        }
+
+        const result = await query(`
+            SELECT
+                COALESCE(SUM(si.qty * si.unit_price), 0) as total_revenue,
+                COALESCE(SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)), 0) as total_cost,
+                COALESCE(SUM(si.qty * si.unit_price), 0) - COALESCE(SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)), 0) as total_profit,
+                CASE
+                    WHEN COALESCE(SUM(si.qty * si.unit_price), 0) > 0
+                    THEN ((COALESCE(SUM(si.qty * si.unit_price), 0) - COALESCE(SUM(si.qty * si.conversion_factor_snapshot * COALESCE(p.cost_price, 0)), 0)) / COALESCE(SUM(si.qty * si.unit_price), 0)) * 100
+                    ELSE 0
+                END as margin_percent
+            FROM sales s
+            JOIN sale_items si ON si.sale_id = s.id
+            JOIN product_presentations pp ON si.product_presentation_id = pp.id
+            JOIN products p ON pp.product_id = p.id
+            WHERE 1=1 ${dateFilter}
+        `, params);
+
+        const summary = result.rows[0];
+        res.json({
+            totalRevenue: parseFloat(summary.total_revenue) || 0,
+            totalCost: parseFloat(summary.total_cost) || 0,
+            totalProfit: parseFloat(summary.total_profit) || 0,
+            marginPercent: parseFloat(summary.margin_percent) || 0
+        });
+    } catch (err) {
+        console.error("Error fetching profit summary:", err);
+        res.status(500).json({ error: 'Error al obtener resumen de utilidad.' });
+    }
+});
+
 /**
  * 4. Admin: Rebuild Search Catalog
  */
@@ -683,6 +1094,7 @@ app.get('/api/inventory', async (req, res) => {
                 p.id,
                 p.name,
                 p.stock_min,
+                p.location,
                 pc.name as category,
                 COALESCE(s.qty_base, 0) as stock_actual,
                 CASE
@@ -698,7 +1110,7 @@ app.get('/api/inventory', async (req, res) => {
             LEFT JOIN stock s ON p.id = s.product_id AND s.store_id = $1
             LEFT JOIN product_categories pc ON p.category_id = pc.id
             LEFT JOIN product_presentations pp ON p.id = pp.product_id AND pp.is_active = true
-            GROUP BY p.id, p.name, p.stock_min, pc.name, s.qty_base
+            GROUP BY p.id, p.name, p.stock_min, p.location, pc.name, s.qty_base
             ORDER BY p.name;
         `, [DEFAULT_STORE_UUID]);
 
@@ -713,7 +1125,7 @@ app.get('/api/inventory/:productId', async (req, res) => {
     const { productId } = req.params;
     try {
         const productResult = await query(`
-            SELECT p.id, p.name, p.base_unit, p.stock_min, pc.name as category, COALESCE(s.qty_base, 0) as stock_actual
+            SELECT p.id, p.name, p.base_unit, p.stock_min, p.cost_price, p.location, pc.name as category, COALESCE(s.qty_base, 0) as stock_actual
             FROM products p
             LEFT JOIN stock s ON p.id = s.product_id AND s.store_id = $1
             LEFT JOIN product_categories pc ON p.category_id = pc.id
@@ -725,7 +1137,7 @@ app.get('/api/inventory/:productId', async (req, res) => {
         }
 
         const presentationsResult = await query(`
-            SELECT id, presentation_name, price_sale, cost_price, conversion_factor, barcode
+            SELECT id, presentation_name, price_sale, conversion_factor, barcode
             FROM product_presentations
             WHERE product_id = $1;
         `, [productId]);
@@ -891,7 +1303,7 @@ app.get('/api/customers/:id/credit-movements', async (req, res) => {
         if (!q) return res.json([]);
         try {
             const result = await query(
-                `SELECT p.id as product_id, p.name as product_name, pp.id as presentation_id, pp.presentation_name, pp.conversion_factor, pp.barcode
+                `SELECT p.id as product_id, p.name as product_name, pp.id as presentation_id, pp.presentation_name, pp.price_sale as price, pp.conversion_factor, pp.barcode
                  FROM products p
                  JOIN product_presentations pp ON p.id = pp.product_id
                  WHERE pp.is_active = true
@@ -1085,7 +1497,7 @@ app.post('/api/presentation-types', async (req, res) => {
 
 // POST /api/products - Create new product with presentations and initial stock
 app.post('/api/products', async (req, res) => {
-    const { name, sku, base_unit, stock_min, initial_stock, category_id, presentations, price_tiers } = req.body;
+    const { name, sku, base_unit, cost_price, location, stock_min, initial_stock, category_id, presentations, price_tiers } = req.body;
 
     // Validations
     if (!name) {
@@ -1101,23 +1513,23 @@ app.post('/api/products', async (req, res) => {
         // Generate SKU if not provided
         const productSku = sku || `SKU-${Date.now()}`;
 
-        // 1. Create the product
+        // 1. Create the product with cost_price and location
         const productResult = await query(
-            `INSERT INTO products (name, sku, base_unit, stock_min, category_id)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, name, sku`,
-            [name, productSku, base_unit || 'pieza', stock_min || 0, category_id || null]
+            `INSERT INTO products (name, sku, base_unit, cost_price, location, stock_min, category_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING id, name, sku, cost_price, location`,
+            [name, productSku, base_unit || 'pieza', cost_price || 0, location || null, stock_min || 0, category_id || null]
         );
         const productId = productResult.rows[0].id;
 
-        // 2. Create presentations
+        // 2. Create presentations (without cost - cost is at product level)
         const createdPresentations = [];
         for (const pres of presentations) {
             const presResult = await query(
-                `INSERT INTO product_presentations (product_id, presentation_name, price_sale, cost_price, conversion_factor, barcode)
-                 VALUES ($1, $2, $3, $4, $5, $6)
-                 RETURNING id, presentation_name, price_sale, cost_price, conversion_factor, barcode`,
-                [productId, pres.name, pres.price || 0, pres.cost || 0, pres.factor || 1, pres.barcode || null]
+                `INSERT INTO product_presentations (product_id, presentation_name, price_sale, conversion_factor, barcode)
+                 VALUES ($1, $2, $3, $4, $5)
+                 RETURNING id, presentation_name, price_sale, conversion_factor, barcode`,
+                [productId, pres.name, pres.price || 0, pres.factor || 1, pres.barcode || null]
             );
             createdPresentations.push(presResult.rows[0]);
         }
@@ -1232,7 +1644,7 @@ app.post('/api/product-categories', async (req, res) => {
 // PUT /api/products/:id - Update product basic info
 app.put('/api/products/:id', async (req, res) => {
     const { id } = req.params;
-    const { name, stock_min, base_unit, category_id } = req.body;
+    const { name, stock_min, cost_price, location, base_unit, category_id } = req.body;
 
     // Build dynamic query with only provided fields
     const updates: string[] = [];
@@ -1246,6 +1658,14 @@ app.put('/api/products/:id', async (req, res) => {
     if (stock_min !== undefined) {
         updates.push(`stock_min = $${paramIndex++}`);
         values.push(stock_min);
+    }
+    if (cost_price !== undefined) {
+        updates.push(`cost_price = $${paramIndex++}`);
+        values.push(cost_price);
+    }
+    if (location !== undefined) {
+        updates.push(`location = $${paramIndex++}`);
+        values.push(location);
     }
     if (base_unit !== undefined) {
         updates.push(`base_unit = $${paramIndex++}`);
@@ -1511,7 +1931,7 @@ app.put('/api/presentations/:id', async (req, res) => {
 // POST /api/products/:id/presentations
 app.post('/api/products/:id/presentations', async (req, res) => {
     const { id } = req.params;
-    const { presentation_name, price_sale, conversion_factor, barcode } = req.body;
+    const { presentation_name, price_sale, cost_price, conversion_factor, barcode } = req.body;
 
     if (!presentation_name) {
         return res.status(400).json({ error: 'Se requiere nombre de presentación' });
@@ -1521,9 +1941,9 @@ app.post('/api/products/:id/presentations', async (req, res) => {
         await query('BEGIN');
 
         const result = await query(
-            `INSERT INTO product_presentations (product_id, presentation_name, price_sale, conversion_factor, barcode)
-             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-            [id, presentation_name, price_sale || 0, conversion_factor || 1, barcode || null]
+            `INSERT INTO product_presentations (product_id, presentation_name, price_sale, cost_price, conversion_factor, barcode)
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+            [id, presentation_name, price_sale || 0, cost_price || 0, conversion_factor || 1, barcode || null]
         );
 
         const pres = result.rows[0];
