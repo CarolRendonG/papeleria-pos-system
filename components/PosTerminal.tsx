@@ -42,6 +42,34 @@ const PosTerminal: React.FC<PosTerminalProps> = ({ onSaleComplete }) => {
   const customerSearchRef = useRef<HTMLDivElement>(null);
   const productSearchRef = useRef<HTMLFormElement>(null);
 
+  // Check for pending items from quote module on mount
+  useEffect(() => {
+    const pendingItems = localStorage.getItem('pendingCartItems');
+    if (pendingItems) {
+      try {
+        const items = JSON.parse(pendingItems);
+        if (Array.isArray(items) && items.length > 0) {
+          // Convert quote items to cart items format
+          const cartItems: CartItem[] = items.map((item: any) => ({
+            presentationId: item.presentationId,
+            productId: item.productId || '',
+            productName: item.productName,
+            presentationName: item.presentationName,
+            quantity: item.quantity,
+            pricePerUnit: item.unitPrice,
+            factor: item.factor || 1,
+            total: item.quantity * item.unitPrice
+          }));
+          setCart(cartItems);
+        }
+      } catch (err) {
+        console.error('Error parsing pending cart items:', err);
+      }
+      // Clear the pending items after loading
+      localStorage.removeItem('pendingCartItems');
+    }
+  }, []);
+
   // Calculate prices with price tiers when cart changes
   useEffect(() => {
     if (cart.length === 0) {

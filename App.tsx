@@ -34,7 +34,7 @@ const App: React.FC = () => {
         return <Dashboard />;
 
       case 'listas':
-        return <SchoolListImport />;
+        return <SchoolListImport onSendToCart={() => setActiveTab('pos')} />;
       case 'customers':
         return <Customers />;
       case 'accountsReceivable':

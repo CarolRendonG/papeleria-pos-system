@@ -93,6 +93,181 @@ app.post('/api/school-lists/analyze', async (req, res) => {
 });
 
 /**
+ * 2.5 Calcular precios de cotización con price_tiers
+ * POST /api/quotes/calculate-prices
+ */
+app.post('/api/quotes/calculate-prices', async (req, res) => {
+  const { items } = req.body;
+
+  if (!items || items.length === 0) {
+    return res.json({ items: [], total: 0 });
+  }
+
+  try {
+    // Get full product info for each item
+    const enrichedItems = await Promise.all(items.map(async (item: any) => {
+      const presResult = await query(
+        `SELECT pp.id as presentation_id, pp.product_id, pp.price_sale, pp.conversion_factor,
+                p.name as product_name, pp.presentation_name
+         FROM product_presentations pp
+         JOIN products p ON pp.product_id = p.id
+         WHERE pp.id = $1`,
+        [item.presentationId]
+      );
+
+      if (presResult.rows.length === 0) {
+        return { ...item, error: 'Producto no encontrado' };
+      }
+
+      const pres = presResult.rows[0];
+      return {
+        ...item,
+        productId: pres.product_id,
+        productName: pres.product_name,
+        presentationName: pres.presentation_name,
+        factor: parseFloat(pres.conversion_factor),
+        unitPrice: parseFloat(pres.price_sale),
+        originalPrice: parseFloat(pres.price_sale),
+        total: item.quantity * parseFloat(pres.price_sale)
+      };
+    }));
+
+    // Group by product and calculate total base units
+    const groupedByProduct = enrichedItems.reduce((acc: any, item: any) => {
+      if (item.error) return acc;
+      const productId = item.productId;
+      if (!acc[productId]) {
+        acc[productId] = { totalBaseQty: 0, items: [] };
+      }
+      acc[productId].totalBaseQty += item.quantity * item.factor;
+      acc[productId].items.push(item);
+      return acc;
+    }, {});
+
+    // Apply price tiers
+    for (const productId in groupedByProduct) {
+      const { totalBaseQty, items: productItems } = groupedByProduct[productId];
+
+      const ruleResult = await query(
+        `SELECT price_sale FROM price_tiers
+         WHERE product_id = $1 AND min_qty_base <= $2 AND is_active = true
+         ORDER BY min_qty_base DESC LIMIT 1`,
+        [productId, totalBaseQty]
+      );
+
+      if (ruleResult.rows.length > 0) {
+        const pricePerBaseUnit = parseFloat(ruleResult.rows[0].price_sale);
+        productItems.forEach((item: any) => {
+          item.unitPrice = pricePerBaseUnit * item.factor;
+          item.total = item.quantity * item.unitPrice;
+          item.hasTierDiscount = item.unitPrice < item.originalPrice;
+        });
+      }
+    }
+
+    const finalTotal = enrichedItems.reduce((sum: number, item: any) => sum + (item.total || 0), 0);
+
+    res.json({ items: enrichedItems, total: finalTotal });
+  } catch (err) {
+    console.error("Quote price calculation error:", err);
+    res.status(500).json({ error: 'Error calculando precios' });
+  }
+});
+
+/**
+ * 2.6 Cotizaciones en espera (Parked Quotes)
+ */
+
+// POST /api/parked-quotes - Guardar cotización
+app.post('/api/parked-quotes', async (req, res) => {
+  const { label, customerName, items, total } = req.body;
+
+  if (!items || items.length === 0) {
+    return res.status(400).json({ error: 'La cotización está vacía' });
+  }
+
+  try {
+    const result = await query(`
+      INSERT INTO parked_sales (store_id, label, cart_snapshot)
+      VALUES ($1, $2, $3)
+      RETURNING id, label, created_at
+    `, [DEFAULT_STORE_UUID, label || `Cotización - ${customerName || 'Sin nombre'}`, {
+      type: 'quote',
+      customerName,
+      items,
+      total
+    }]);
+
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error("Error parking quote:", err);
+    res.status(500).json({ error: 'Error al guardar la cotización' });
+  }
+});
+
+// GET /api/parked-quotes - Listar cotizaciones guardadas
+app.get('/api/parked-quotes', async (_, res) => {
+  try {
+    const result = await query(`
+      SELECT id, label, cart_snapshot, created_at
+      FROM parked_sales
+      WHERE store_id = $1 AND cart_snapshot->>'type' = 'quote'
+      ORDER BY created_at DESC
+    `, [DEFAULT_STORE_UUID]);
+
+    const quotes = result.rows.map(row => ({
+      id: row.id,
+      label: row.label,
+      customerName: row.cart_snapshot?.customerName || '',
+      itemCount: row.cart_snapshot?.items?.length || 0,
+      total: row.cart_snapshot?.total || 0,
+      created_at: row.created_at
+    }));
+
+    res.json(quotes);
+  } catch (err) {
+    console.error("Error listing parked quotes:", err);
+    res.status(500).json({ error: 'Error al obtener cotizaciones' });
+  }
+});
+
+// GET /api/parked-quotes/:id - Recuperar cotización
+app.get('/api/parked-quotes/:id', async (req, res) => {
+  try {
+    const result = await query(`
+      SELECT cart_snapshot
+      FROM parked_sales
+      WHERE id = $1 AND store_id = $2
+    `, [req.params.id, DEFAULT_STORE_UUID]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Cotización no encontrada' });
+    }
+
+    res.json(result.rows[0]?.cart_snapshot);
+  } catch (err) {
+    console.error("Error retrieving parked quote:", err);
+    res.status(500).json({ error: 'Error al recuperar la cotización' });
+  }
+});
+
+// DELETE /api/parked-quotes/:id - Eliminar cotización
+app.delete('/api/parked-quotes/:id', async (req, res) => {
+  try {
+    const result = await query('DELETE FROM parked_sales WHERE id = $1 AND store_id = $2', [req.params.id, DEFAULT_STORE_UUID]);
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Cotización no encontrada' });
+    }
+
+    res.status(200).json({ success: true });
+  } catch (err) {
+    console.error("Error deleting parked quote:", err);
+    res.status(500).json({ error: 'Error al eliminar la cotización' });
+  }
+});
+
+/**
  * 3. Checkout: Transacción Atómica
  */
 app.post('/api/sales/checkout', async (req, res) => {

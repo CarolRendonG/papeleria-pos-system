@@ -27,6 +27,57 @@ export const apiService = {
     return res.json();
   },
 
+  // --- Cotizaciones ---
+
+  // Calcular precios de cotización con price_tiers
+  async calculateQuotePrices(items: any[]): Promise<{ items: any[], total: number }> {
+    const res = await fetch(`${API_BASE_URL}/quotes/calculate-prices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    });
+    if (!res.ok) throw new Error('Error calculating quote prices');
+    return res.json();
+  },
+
+  // Guardar cotización en espera
+  async parkQuote(label: string, customerName: string, items: any[], total: number) {
+    const res = await fetch(`${API_BASE_URL}/parked-quotes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label, customerName, items, total }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error || 'Error al guardar cotización');
+    }
+    return res.json();
+  },
+
+  // Listar cotizaciones guardadas
+  async getParkedQuotes() {
+    const res = await fetch(`${API_BASE_URL}/parked-quotes`);
+    if (!res.ok) throw new Error('Error al obtener cotizaciones');
+    return res.json();
+  },
+
+  // Recuperar una cotización
+  async getParkedQuote(id: string) {
+    const res = await fetch(`${API_BASE_URL}/parked-quotes/${id}`);
+    if (!res.ok) throw new Error('Cotización no encontrada');
+    return res.json();
+  },
+
+  // Eliminar cotización
+  async deleteParkedQuote(id: string) {
+    const res = await fetch(`${API_BASE_URL}/parked-quotes/${id}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error('Error al eliminar cotización');
+    }
+  },
+
   // Calcular precios con Price Tiers (para mostrar en tiempo real)
   async calculateCartPrices(items: any[]): Promise<{ items: any[], total: number }> {
     const res = await fetch(`${API_BASE_URL}/cart/calculate-prices`, {
